@@ -100,9 +100,13 @@ shellcheck discover.sh check.sh
 
 The integration check uses Docker, jq, Helm and kubeconform. It verifies a real
 Go version lookup and validates a two-source schedule. CI also scans the resulting
-image. The pinned Renovate image includes a vulnerable transitive copy of tar 7.
-The Dockerfile redirects its two consumers to Renovate's bundled tar 8 for this
-image. Re-evaluate the override with each base image update.
+image. The pinned Renovate image supplies Node.js without npm. The
+Dockerfile copies npm from a pinned Node image to support lockfile updates.
+The npm, Yarn and node-gyp dependencies on tar 7 use Renovate's bundled
+tar 8 instead. npm reads package archives for bundled dependencies even
+when only refreshing the lockfile. The build checks the pinned pacote
+source before adapting its extraction call to the tar 8 input API. Recheck
+the override and the bundled dependency fixture when updating either image.
 
 ## Optional automation
 

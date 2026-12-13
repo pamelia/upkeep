@@ -77,6 +77,15 @@ Deployments across namespaces. The coordinator has no Kubernetes write access.
 1. With only enabled set, per-repository jobs use read tokens and Renovate
    full dry run. Verify lookup coverage, token scope, protected branch
    rules, mounted volumes, probe reachability and journal initialization.
+   For a new branch, a full dry run can stop at the proposed commit without
+   logging a PR. Check that the proposed files include expected lockfile
+   changes. A successful process exit alone can hide artifact errors.
+   Inspect debug output only in a trusted environment. It can contain
+   private source files. Each proposal job requests 1 GiB of memory with
+   a 2 GiB limit for Renovate and its child processes. Check capacity for
+   simultaneous jobs and measure scratch space on representative repositories.
+   A peer dependency conflict can produce a manifest-only PR. Leave it for
+   review and resolve the conflicting constraints before merging.
 2. On an isolated test repository and cluster, set propose to true. Check the
    actual PR author and signed commit, trigger passing and failing CI, and
    inspect coordinator logs. Renovate runs hourly, with at most two new PRs
