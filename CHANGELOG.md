@@ -1,0 +1,19 @@
+# Changelog
+
+## 1.0.0 (2026-12-13)
+
+
+### Features
+
+* **automation:** coordinate guarded dependency pull requests and Flux rollouts ([#3](https://github.com/pamelia/upkeep/issues/3)) ([92715eb](https://github.com/pamelia/upkeep/commit/92715ebbc262976a27872a53b1dd7bb76185ed39))
+* **automation:** preview grouped upgrades and gate dependency changes on CI ([5019f57](https://github.com/pamelia/upkeep/commit/5019f5735c0e78d161dc6ff722a3253ca623131b))
+* **automation:** repair failed Go dependency proposals and prepare v1 ([f113188](https://github.com/pamelia/upkeep/commit/f113188404ec4ec8c8f7042954c45db2b9dd2b73))
+* **discovery:** inventory dependencies from a Git revision ([842c106](https://github.com/pamelia/upkeep/commit/842c106fec00db091d0c1ad43aaf655880c3f780))
+* **discovery:** schedule read-only release checks from Flux sources ([#2](https://github.com/pamelia/upkeep/issues/2)) ([2e77d04](https://github.com/pamelia/upkeep/commit/2e77d040a0cc99ec125e36dd52d187d164d3adb9))
+
+
+### Bug Fixes
+
+* **automation:** generate npm lockfiles for dependency proposals ([#6](https://github.com/pamelia/upkeep/issues/6)) ([4a5196b](https://github.com/pamelia/upkeep/commit/4a5196b84845397ec493ff1cdc5891a6b1206940))
+* **automation:** unblock proposals with limited App permissions and undated Go releases ([#4](https://github.com/pamelia/upkeep/issues/4)) ([53acd79](https://github.com/pamelia/upkeep/commit/53acd79be097235293bcc5c3a603c45d98125830))
+* **register:** validate the App manifest and scope Renovate issue access ([#5](https://github.com/pamelia/upkeep/issues/5)) ([513f1e8](https://github.com/pamelia/upkeep/commit/513f1e8a8c47d8cdbe1ae618228b9f994ab2c09a))
