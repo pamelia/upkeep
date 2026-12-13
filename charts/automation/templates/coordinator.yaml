@@ -1,0 +1,125 @@
+{{- if .Values.enabled }}
+{{- if not (regexMatch "^[^ ]+@sha256:[a-f0-9]{64}$" .Values.image) }}{{ fail "pin the automation image by digest" }}{{ end }}
+{{- if or (not .Values.targets) (gt (len .Release.Name) 36) }}{{ fail "provide repositories and a short release name" }}{{ end }}
+{{- if and .Values.enableRecovery (not .Values.enableMerges) }}{{ fail "recovery requires merge permission" }}{{ end }}
+{{- $sources := dict }}
+{{- $repos := dict }}
+{{- range .Values.targets }}
+{{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
+{{- if and $.Values.enableMerges (not .probes) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
+{{- $_ := set $sources .namespace true }}
+{{- $_ := set $repos .repository true }}
+{{- end }}
+{{- $id := printf "%s-%s" .Release.Namespace .Release.Name }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-settings
+  namespace: {{ .Release.Namespace }}
+data:
+  config.json: |
+    {{ dict "targets" .Values.targets "enableMerges" .Values.enableMerges "enableRecovery" .Values.enableRecovery | toJson }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-coordinator
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: {{ $id }}-observer}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: {{ $id }}-observer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $id }}-observer}
+subjects:
+  - {kind: ServiceAccount, name: {{ .Release.Name }}-coordinator, namespace: {{ .Release.Namespace }}}
+{{- range $ns, $_ := $sources }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $id }}-observer, namespace: {{ $ns | quote }}}
+rules:
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $id }}-observer, namespace: {{ $ns | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $id }}-observer}
+subjects:
+  - {kind: ServiceAccount, name: {{ $.Release.Name }}-coordinator, namespace: {{ $.Release.Namespace }}}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: {{ .Release.Name }}-automation, namespace: {{ .Release.Namespace }}}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: upkeep-automation}
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-coordinator
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: "* * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 45
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: upkeep-automation}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ .Release.Name }}-coordinator
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          imagePullSecrets: {{ .Values.imagePullSecrets | toJson }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12021
+            runAsGroup: 12021
+            fsGroup: 12021
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: coordinator
+              image: {{ .Values.image | quote }}
+              args: ["reconcile", "/settings/config.json", "/state"]
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: key, mountPath: /run/app, readOnly: true}
+                - {name: settings, mountPath: /settings, readOnly: true}
+                - {name: journal, mountPath: /state}
+          volumes:
+            - name: key
+              secret: {secretName: {{ .Values.appSecret | quote }}, defaultMode: 288}
+            - name: settings
+              configMap: {name: {{ .Release.Name }}-settings}
+            - name: journal
+              persistentVolumeClaim:
+                claimName: {{ required "provide an existing journalClaim" .Values.journalClaim | quote }}
+{{- end }}

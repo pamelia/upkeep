@@ -1,0 +1,75 @@
+{{- if .Values.enabled }}
+{{- range $index, $target := .Values.targets }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $.Release.Name }}-propose-{{ $index }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  schedule: {{ $.Values.proposalSchedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1200
+      template:
+        metadata:
+          labels: {app.kubernetes.io/instance: {{ $.Release.Name }}, app.kubernetes.io/name: upkeep-automation}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          imagePullSecrets: {{ $.Values.imagePullSecrets | toJson }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12021
+            runAsGroup: 12021
+            fsGroup: 12021
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: prepare
+              image: {{ $.Values.image | quote }}
+              args: ["prepare", {{ $target.repository | quote }}, "/run/upkeep/token"]
+              env:
+                - &propose {name: UPKEEP_PROPOSE, value: {{ $.Values.propose | quote }}}
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 500m, memory: 128Mi}
+              securityContext: &restricted
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: key, mountPath: /run/app, readOnly: true}
+                - {name: auth, mountPath: /run/upkeep}
+          containers:
+            - name: propose
+              image: {{ $.Values.image | quote }}
+              command: ["renovate"]
+              env:
+                - *propose
+                - {name: UPKEEP_REPOSITORY, value: {{ $target.repository | quote }}}
+                - {name: RENOVATE_CONFIG_FILE, value: /opt/upkeep/propose.js}
+                - {name: HOME, value: /tmp}
+                - {name: GOPROXY, value: "https://proxy.golang.org"}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              securityContext: *restricted
+              volumeMounts:
+                - {name: auth, mountPath: /run/upkeep, readOnly: true}
+                - {name: scratch, mountPath: /tmp}
+          volumes:
+            - name: key
+              secret: {secretName: {{ $.Values.appSecret | quote }}, defaultMode: 288}
+            - name: auth
+              emptyDir: {medium: Memory, sizeLimit: 1Mi}
+            - name: scratch
+              emptyDir: {sizeLimit: 2Gi}
+{{- end }}
+{{- end }}

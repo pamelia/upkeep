@@ -1,1 +1,5 @@
 /upkeep
+/upkeep-register
+*.pem
+*.sops.yaml
+state.json

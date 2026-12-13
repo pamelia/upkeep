@@ -1,0 +1,11 @@
+enabled: false
+propose: false
+enableMerges: false
+enableRecovery: false
+image: ""
+imagePullSecrets: []
+appSecret: upkeep-app
+proposalSchedule: "37 * * * *"
+# An existing persistent volume claim with POSIX locks and atomic rename.
+journalClaim: ""
+targets: []

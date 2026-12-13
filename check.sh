@@ -20,3 +20,44 @@ if helm template demo charts/upkeep --set image=example:latest --set 'sources={a
   echo 'accepted an unpinned image' >&2
   exit 1
 fi
+
+# No App required. Exercise the same mounted config and token path as a job.
+mkdir -m 755 "$tmp/auth"
+printf 'dummy' > "$tmp/auth/token"
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
+  --security-opt no-new-privileges -v "$tmp/auth:/run/upkeep:ro" \
+  -e UPKEEP_REPOSITORY=example/service --entrypoint bash upkeep:check -ec '
+  renovate-config-validator --strict /opt/upkeep/propose.js
+  node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==\"full\"||c.allowScripts||c.requireConfig!==\"ignored\")process.exit(1)"
+  UPKEEP_PROPOSE=true node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==null||c.repositories[0]!==\"example/service\")process.exit(1)"'
+
+test -z "$(helm template demo charts/automation)"
+cat > "$tmp/config.yaml" <<'VALUES'
+enabled: true
+journalClaim: journal
+targets:
+  - {repository: example/app, branch: main, namespace: gitops, source: app}
+  - {repository: example/platform, branch: main, namespace: gitops, source: platform}
+VALUES
+helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" > "$tmp/jobs.yaml"
+test "$(grep -c '^kind: CronJob$' "$tmp/jobs.yaml")" -eq 3
+grep -q '"enableMerges":false' "$tmp/jobs.yaml"
+grep -q '"enableRecovery":false' "$tmp/jobs.yaml"
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/jobs.yaml"
+if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" --set enableMerges=true >/dev/null 2>&1; then
+  echo 'accepted merge mode without probes' >&2
+  exit 1
+fi
+
+# A successful registry lookup alone does not exercise Go artifact updates.
+docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
+  --cap-drop ALL --security-opt no-new-privileges -e HOME=/tmp -e GOPROXY=https://proxy.golang.org \
+  --entrypoint bash upkeep:check -ec '
+  mkdir /tmp/module && cd /tmp/module
+  go mod init example.org/service
+  go mod edit -require=go.yaml.in/yaml/v3@v3.0.6
+  echo "package service" > service.go
+  echo "import _ \"go.yaml.in/yaml/v3\"" >> service.go
+  go mod tidy
+  grep -q "^go.yaml.in/yaml/v3 v3.0.6 h1:" go.sum
+  go mod verify'
