@@ -22,6 +22,7 @@ type Target struct {
 	Namespace  string  `json:"namespace"`
 	Source     string  `json:"source"`
 	Probes     []Probe `json:"probes"`
+	CIDriven   bool    `json:"ciDriven,omitempty"`
 }
 
 type Probe struct {
@@ -79,11 +80,13 @@ func (d deployment) healthy(container, image string) bool {
 
 func (t Target) owner(items []release, revision string, d change) (string, error) {
 	var owner string
+	matched := false
 	for _, item := range items {
 		src := item.Spec.SourceRef
 		if src.Kind != "GitRepository" || src.Name != t.Source || (src.Namespace != "" && src.Namespace != t.Namespace) {
 			continue
 		}
+		matched = true
 		ready := false
 		for _, c := range item.Status.Conditions {
 			if c.Type == "Ready" && c.Status == "True" && c.ObservedGeneration == item.Metadata.Generation {
@@ -92,6 +95,9 @@ func (t Target) owner(items []release, revision string, d change) (string, error
 		}
 		if !ready || item.Spec.Suspend || item.Status.LastAppliedRevision != t.Branch+"@sha1:"+revision {
 			return "", fmt.Errorf("Flux reconciliation pending for %s", item.Metadata.Name)
+		}
+		if d.Files > 0 {
+			continue
 		}
 		for _, entry := range item.Status.Inventory.Entries {
 			ns, ok := strings.CutSuffix(entry.ID, "_"+d.Name+"_apps_Deployment")
@@ -103,6 +109,9 @@ func (t Target) owner(items []release, revision string, d change) (string, error
 			}
 			owner = ns
 		}
+	}
+	if d.Files > 0 && matched && t.CIDriven {
+		return "", nil
 	}
 	if owner == "" {
 		return "", errors.New("deployment is absent from the source inventory")
@@ -136,7 +145,7 @@ func newVerifier() (verifier, error) {
 var objectName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
 func (v verifier) verify(ctx context.Context, t Target, revision string, d change, image string) error {
-	if !objectName.MatchString(t.Namespace) || !objectName.MatchString(d.Name) || len(t.Probes) == 0 {
+	if !objectName.MatchString(t.Namespace) || (d.Files == 0 && !objectName.MatchString(d.Name)) || (d.Files > 0 && !t.CIDriven) || len(t.Probes) == 0 {
 		return errors.New("missing trusted probe or target identity")
 	}
 	var list struct{ Items []release }
@@ -148,16 +157,18 @@ func (v verifier) verify(ctx context.Context, t Target, revision string, d chang
 	if err != nil {
 		return err
 	}
-	if !objectName.MatchString(namespace) {
-		return errors.New("invalid deployment namespace")
-	}
-	var live deployment
-	err = v.cluster.request(ctx, "GET", "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+d.Name, nil, &live)
-	if err != nil {
-		return err
-	}
-	if !live.healthy(d.Container, image) {
-		return fmt.Errorf("%w: version or readiness pending", errUnhealthy)
+	if d.Files == 0 {
+		if !objectName.MatchString(namespace) {
+			return errors.New("invalid deployment namespace")
+		}
+		var live deployment
+		err = v.cluster.request(ctx, "GET", "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+d.Name, nil, &live)
+		if err != nil {
+			return err
+		}
+		if !live.healthy(d.Container, image) {
+			return fmt.Errorf("%w: version or readiness pending", errUnhealthy)
+		}
 	}
 	for _, p := range t.Probes {
 		u, err := url.Parse(p.URL)
@@ -173,6 +184,11 @@ func (v verifier) verify(ctx context.Context, t Target, revision string, d chang
 			return errors.New("probe unavailable")
 		}
 		res.Body.Close()
+		// Source changes can be reconciled by Flux long before a build is
+		// actually serving. Require explicit proof from the project.
+		if d.Files > 0 && res.Header.Get("X-Upkeep-Revision") != revision {
+			return errors.New("deployed revision unconfirmed")
+		}
 		if res.StatusCode != p.Status {
 			return fmt.Errorf("%w: probe returned HTTP %d", errUnhealthy, res.StatusCode)
 		}

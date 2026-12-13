@@ -152,13 +152,21 @@ server.listen(8899, '127.0.0.1', async () => {
         internalHostAccess: 'allow', npmrc: 'registry=${registry}',
         packageRules: [...config.packageRules, {matchDatasources:['npm'], registryUrls:['${registry}']}],
       };`);
-    await promisify(execFile)('renovate', [], {timeout: 45000, env: {
+    const preview = process.env.UPKEEP_PROPOSE !== 'true';
+    const {stdout} = await promisify(execFile)(preview ? 'upkeep' : 'renovate', preview ? ['preview'] : [], {timeout: 45000, env: {
       ...process.env, RENOVATE_CONFIG_FILE: '/tmp/config.js',
     }});
     assert.deepEqual(forbidden, []);
     assert.equal(git('rev-parse', 'main'), sha);
     if (process.env.UPKEEP_PROPOSE !== 'true') {
       assert.deepEqual(writes, []);
+      const [plan, summary] = stdout.trim().split('\n').map(line => JSON.parse(line));
+      assert.equal(plan.status, 'would-propose');
+      assert.equal(plan.ci, 'not-run');
+      assert.deepEqual(plan.files, ['package-lock.json', 'package.json']);
+      assert.equal(plan.updates[0].to, '1.0.1');
+      assert.equal(summary.wouldPropose, 1);
+      assert.equal(summary.blocked, 0);
       assert.deepEqual(pulls, []);
       console.log('Read-only rehearsal made no Git or API writes');
       return;

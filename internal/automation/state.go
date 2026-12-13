@@ -18,6 +18,7 @@ type journal struct {
 	Active     *promotion
 	Frozen     string
 	Quarantine []string
+	LastStatus map[string]notice
 }
 type promotion struct {
 	Target                                         Target
@@ -38,8 +39,9 @@ type runner struct {
 	journal
 	app App
 	verifier
-	dir string
-	now time.Time
+	dir       string
+	now       time.Time
+	notifyURL string
 }
 
 func (r *runner) save() error {
@@ -101,7 +103,7 @@ func (r *runner) freeze(reason string) error {
 // Reconcile runs a single bounded tick. A read-only tick initializes storage.
 // Enabling writes on an empty or replaced volume fails closed.
 func (a App) Reconcile(ctx context.Context, path, dir string) error {
-	r := runner{app: a, dir: dir, now: time.Now().UTC()}
+	r := runner{app: a, dir: dir, now: time.Now().UTC(), notifyURL: os.Getenv("UPKEEP_NOTIFY_URL")}
 	f, err := os.Open(path)
 	if err != nil {
 		return err

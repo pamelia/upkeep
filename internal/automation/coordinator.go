@@ -2,7 +2,6 @@ package automation
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -43,11 +42,6 @@ func (a api) pull(ctx context.Context, repo string, num int) (pull, error) {
 	return p, err
 }
 
-func report(repo string, number int, status string) {
-	b, _ := json.Marshal(map[string]any{"repository": repo, "pr": number, "status": status})
-	fmt.Println(string(b))
-}
-
 func (r *runner) tick(ctx context.Context) error {
 	if r.Frozen != "" {
 		return fmt.Errorf("circuit open: %s", r.Frozen)
@@ -86,16 +80,8 @@ func (r *runner) tick(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			report(t.Repository, p.Number, status)
 			if status != "passed" {
-				continue
-			}
-			d, ok, err := a.diff(ctx, t.Repository, p)
-			if err != nil {
-				return err
-			}
-			if !ok || slices.Contains(r.Quarantine, d.After) {
-				report(t.Repository, p.Number, "manual review")
+				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, status)
 				continue
 			}
 			// A bot-authored PR can still be edited by another contributor.
@@ -104,21 +90,30 @@ func (r *runner) tick(ctx context.Context) error {
 				Author  struct{ Login string }
 				Commit  struct{ Verification struct{ Verified bool } }
 				Parents []struct{ SHA string }
+				Files   []changedFile
 			}
 			if err := a.request(ctx, "GET", "/repos/"+t.Repository+"/commits/"+p.Head.SHA, nil, &signed); err != nil {
 				return err
 			}
 			if signed.SHA != p.Head.SHA || signed.Author.Login != p.User.Login || !signed.Commit.Verification.Verified || len(signed.Parents) != 1 || signed.Parents[0].SHA != p.Base.SHA {
-				report(t.Repository, p.Number, "manual review: unverified head")
+				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "manual review: unverified head")
 				continue
 			}
 
+			d, ok, err := a.diff(ctx, t, p, signed.Files)
+			if err != nil {
+				return err
+			}
+			if !ok || slices.Contains(r.Quarantine, d.After) {
+				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "manual review")
+				continue
+			}
 			if err = r.verify(ctx, t, p.Base.SHA, d, d.Before); err != nil {
-				report(t.Repository, p.Number, "preflight blocked: "+err.Error())
+				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "preflight blocked")
 				continue
 			}
 			if !r.EnableMerges {
-				report(t.Repository, p.Number, "dry run: eligible")
+				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "dry run: eligible")
 				continue
 			}
 			write, err := r.app.installation(ctx, t.Repository, true)
@@ -144,7 +139,7 @@ func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
 	if err != nil {
 		return err
 	}
-	if !p.trusted(t.Repository, t.Branch, r.app.slug+"[bot]") || p.Base.SHA != x.Base || p.Head.SHA != x.Head || p.Changed != 1 {
+	if !p.trusted(t.Repository, t.Branch, r.app.slug+"[bot]") || p.Base.SHA != x.Base || p.Head.SHA != x.Head || p.Changed != x.Diff.count() {
 		return errors.New("pull request changed")
 	}
 	status, err := a.gate(ctx, t.Repository, p)
@@ -152,7 +147,7 @@ func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
 		return err
 	}
 	if status != "passed" {
-		report(t.Repository, p.Number, status)
+		r.notice(ctx, t.Repository, p.Number, p.Head.SHA, status)
 		return nil
 	}
 	tip, err := a.tip(ctx, t)
@@ -162,9 +157,9 @@ func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
 	if tip != x.Base {
 		return errors.New("branch advanced")
 	}
-	p.Title = "chore(deps): update " + x.Diff.Name + " container image"
+	p.Title = "chore(deps): update " + x.Diff.subject()
 	if x.Recovery {
-		p.Title = "revert(deps): restore " + x.Diff.Name + " container image"
+		p.Title = "revert(deps): restore " + x.Diff.subject()
 	}
 	r.Active = x
 	if err = r.save(); err != nil {
@@ -174,7 +169,7 @@ func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
 	if err != nil {
 		return err
 	}
-	report(t.Repository, p.Number, "merged, awaiting deployment")
+	r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "merged, awaiting deployment")
 	return r.save()
 }
 
@@ -219,17 +214,17 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 		x.FailingSince = time.Time{}
 		x.LastHealthy = r.now
 		if r.now.Sub(x.HealthySince) >= 30*time.Minute {
-			report(t.Repository, x.Number, "verified")
+			r.notice(ctx, t.Repository, x.Number, x.Head, "verified")
 			if x.Recovery {
 				return r.freeze("recovery verified, review before resuming")
 			}
 			r.Active = nil
 			return nil
 		}
-		report(t.Repository, x.Number, "observing")
+		r.notice(ctx, t.Repository, x.Number, x.Head, "observing")
 		return nil
 	}
-	report(t.Repository, x.Number, err.Error())
+	r.notice(ctx, t.Repository, x.Number, x.Head, "deployment pending or unhealthy")
 	if x.FailingSince.IsZero() || r.now.Sub(x.LastFailure) > 3*time.Minute {
 		x.MissingSignal = false
 		x.FailingSince = r.now
@@ -244,6 +239,7 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 		r.Quarantine = append(r.Quarantine, x.Diff.After)
 	}
 	if x.Recovery || !r.EnableRecovery || !r.EnableMerges {
+		r.notice(ctx, t.Repository, x.Number, x.Head, "deployment verification failed")
 		return r.freeze("deployment verification failed")
 	}
 	if x.MissingSignal {

@@ -31,18 +31,31 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop AL
   node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==\"full\"||c.allowScripts||c.requireConfig!==\"ignored\")process.exit(1)"
   UPKEEP_PROPOSE=true node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==null||c.repositories[0]!==\"example/service\")process.exit(1)"'
 
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
+  --security-opt no-new-privileges -v "$tmp/auth:/run/upkeep:ro" -v "$PWD/test/groups.mjs:/groups.mjs:ro" \
+  -e HOME=/tmp -e UPKEEP_REPOSITORY=example/service --entrypoint node upkeep:check /groups.mjs
+
 test -z "$(helm template demo charts/automation)"
 cat > "$tmp/config.yaml" <<'VALUES'
 enabled: true
 journalClaim: journal
 targets:
-  - {repository: example/app, branch: main, namespace: gitops, source: app}
+  - {repository: example/app, ciDriven: true, branch: main, namespace: gitops, source: app}
   - {repository: example/platform, branch: main, namespace: gitops, source: platform}
 VALUES
 helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" > "$tmp/jobs.yaml"
 test "$(grep -c '^kind: CronJob$' "$tmp/jobs.yaml")" -eq 3
 grep -q '"enableMerges":false' "$tmp/jobs.yaml"
 grep -q '"enableRecovery":false' "$tmp/jobs.yaml"
+grep -q '"ciDriven":true' "$tmp/jobs.yaml"
+test "$(grep -Fc 'args: ["preview"]' "$tmp/jobs.yaml")" -eq 2
+test "$(grep -Fc 'name: UPKEEP_PROPOSE, value: "false"' "$tmp/jobs.yaml")" -eq 2
+if grep -q 'UPKEEP_NOTIFY_URL' "$tmp/jobs.yaml"; then exit 1; fi
+helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" \
+  --set notificationSecret=notice --set propose=true > "$tmp/write.yaml"
+test "$(grep -Fc 'command: ["renovate"]' "$tmp/write.yaml")" -eq 2
+test "$(grep -Fc 'name: UPKEEP_NOTIFY_URL' "$tmp/write.yaml")" -eq 1
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/write.yaml"
 kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/jobs.yaml"
 if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" --set enableMerges=true >/dev/null 2>&1; then
   echo 'accepted merge mode without probes' >&2

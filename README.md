@@ -113,3 +113,9 @@ the override and the bundled dependency fixture when updating either image.
 See [GitHub App setup and rollout controls](AUTOMATION.md) for the separate
 proposal and verification jobs. They are disabled by default. The discovery
 chart never mounts an App credential.
+
+The optional proposal job defaults to `upkeep preview`. It groups related
+updates and reports simulated changes, lockfile errors and held versions as
+JSON lines. It never runs project CI. For actual PRs the project's required
+`upgrade-gate` decides compatibility. The coordinator supports opt-in
+CI-driven dependency changes and status notifications per the runbook.

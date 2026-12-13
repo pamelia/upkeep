@@ -74,18 +74,12 @@ before applying it through your deployment system. Coordinator RBAC permits
 listing Flux Kustomizations in the selected namespaces and getting individual
 Deployments across namespaces. The coordinator has no Kubernetes write access.
 
-1. With only enabled set, per-repository jobs use read tokens and Renovate
-   full dry run. Verify lookup coverage, token scope, protected branch
-   rules, mounted volumes, probe reachability and journal initialization.
-   For a new branch, a full dry run can stop at the proposed commit without
-   logging a PR. Check that the proposed files include expected lockfile
-   changes. A successful process exit alone can hide artifact errors.
-   Inspect debug output only in a trusted environment. It can contain
-   private source files. Each proposal job requests 1 GiB of memory with
-   a 2 GiB limit for Renovate and its child processes. Check capacity for
-   simultaneous jobs and measure scratch space on representative repositories.
-   A peer dependency conflict can produce a manifest-only PR. Leave it for
-   review and resolve the conflicting constraints before merging.
+1. With only `enabled` set, the proposal container runs `upkeep preview`
+   with a read token, Renovate full dry run and no Kubernetes credentials.
+   Verify lookup coverage, token scope, protected branch rules, mounted
+   volumes, probe reachability and journal initialization. Allow 1 GiB of
+   requested memory per proposal job and a 2 GiB limit for Renovate and its
+   package manager. Check available scratch space and concurrent job capacity.
 2. On an isolated test repository and cluster, set propose to true. Check the
    actual PR author and signed commit, trigger passing and failing CI, and
    inspect coordinator logs. Renovate runs hourly, with at most two new PRs
@@ -103,10 +97,36 @@ Deployments across namespaces. The coordinator has no Kubernetes write access.
    any write setting to production. Changing a CronJob only affects new jobs.
    Suspend jobs, stop running pods and revoke the installation for an emergency stop.
 
+## Read the preview
+
+The preview writes one JSON line per candidate branch and a final summary.
+Each line lists dependency names, versions, input paths and any proposed file
+paths. Keep these records private. The preview discards raw debug logs,
+command output and file contents. A malformed or unfinished run fails the job.
+
+| Status | Meaning |
+| --- | --- |
+| `would-propose` | Renovate prepared files. The live queue still applies release age and PR limits. |
+| `blocked` | Renovate reported an artifact error such as a failed lockfile update. |
+| `held` | No commit was prepared, for example while waiting for release age. |
+
+Every preview says `ci: not-run`. A successful simulation cannot establish
+application compatibility. Look at the summary warning count before relying on
+coverage. The preview is advisory and never authorizes a merge. In write mode
+Renovate can still raise a manifest-only PR after a package manager error.
+Projects should enforce clean installs, lockfile consistency, builds and their
+own behavioral tests in the required gate.
+
+Renovate resolves artifacts with the native Go and npm tools. The shared
+rules group related Kubernetes Go module releases, React and React DOM with
+their types, and major ESLint peer updates. Independent Go pseudo-versions
+and non-major ESLint fixes keep their own branches. Unresolved constraints
+remain visible on the next scan. Upkeep does not change application code,
+force peer resolution or weaken tests.
+
 ## What can advance
 
-Proposals can include Helm releases, Go toolchains, modules and container
-images. Workflow files, generated release snapshots, inline override managers,
+Workflow files, generated release snapshots, inline override managers,
 repository-owned GHCR images and K3s are excluded from proposals. Keep Flux
 image promotion in charge of application releases. Renovate automerge is off.
 
@@ -114,19 +134,58 @@ The coordinator checks the first 100 open PRs on the selected base every
 minute while idle. Only an App-owned same-repository branch under mp/upkeep/
 with a single verified bot commit, current base, clean merge state and one
 successful upgrade-gate from GitHub Actions on the same head may advance.
-It compares complete file contents. The initial automatic path permits a
-single digest-pinned patch increase for one Deployment container without a
-PVC or Flux image policy marker. Chart changes, Go builds, migrations and
-other changes stay in human review. A Deployment without a PVC can still
-depend on external state. Restrict write mode to repositories where reverting
-such an image is safe and the probes cover its behavior.
+It reads the file list from that immutable commit and inspects complete blobs.
+A failed, missing, skipped, pending, stale or ambiguous check blocks the PR.
+The next poll can observe a rerun or a new head. The coordinator checks the
+gate again immediately before merging.
 
-Before merge the existing deployment and probes must be healthy. The
-coordinator records intent before a SHA-guarded squash merge. It checks
-the resulting tree and parent, waits for all matching Flux reconciliations
-at that revision, finds the owner through inventory and verifies the live
-image, generation, replica counts and HTTPS probes for 30 minutes. A gap
-over three minutes restarts observation. Concurrent changes stop the queue.
+The default scope remains a single digest-pinned patch increase for one
+Deployment container without a PVC or Flux image policy marker. A Deployment
+without a PVC can still depend on external state. Restrict write mode to
+repositories where reverting a change is safe.
+
+Set `ciDriven: true` on a target to also consider the following changes.
+This setting alone grants no write access. Rehearse with all three write
+switches off. No component inventory is needed.
+
+- A Go module update with its go.sum, or a toolchain-only go.mod edit.
+- An npm package-lock.json update, optionally with matching dependency
+  versions in package.json. Script changes stay in review.
+- Chart version edits in one Flux HelmRelease YAML file.
+
+Other changes, including added or deleted files, stay in review. The project
+owns compatibility and the content of its required check. A green check only
+covers the behaviors the project tests.
+
+Before merging, the existing deployment and probes must be healthy. The
+coordinator records intent before a SHA-guarded squash merge, checks the
+resulting tree and parent, waits for all matching Flux reconciliations at
+that revision and observes the probes for 30 minutes. Deployment image
+changes also require an unambiguous owner, exact live image and ready replicas.
+For the additional CI-driven changes every configured HTTPS probe must return
+the deployed Git SHA in the X-Upkeep-Revision response header, first for the
+base and then the merged revision. This prevents a healthy previous build
+from confirming a new rollout. Use a project-owned deployment check that
+reports what is actually serving. If that evidence is unavailable, promotion
+stays blocked. A gap over three minutes restarts observation. Concurrent
+changes stop the queue.
+
+## Status notifications
+
+Coordinator logs contain JSON transitions keyed by repository, PR, head,
+outcome and merge mode. The journal remembers the latest outcome for up to
+30 days so an unchanged failure does not alert every minute. A green rerun
+or a new revision is evaluated immediately on the next poll.
+
+For optional best-effort HTTPS POST delivery, set `notificationSecret` to
+the name of a Secret containing the destination in key `url`. Only the
+coordinator reads it. Delivery includes the repository, PR, head, status,
+UTC timestamp and dryRun flag. It excludes routine pending and observing
+events. The endpoint must accept JSON without redirects. Failed delivery
+logs a warning. A restart can repeat delivery before state is saved.
+Leave the setting empty for local logs only. Preview jobs never call this
+endpoint, and a dry run with no open PRs has no CI events. Discovery alerts
+can be configured independently from the scanner's output.
 
 ## Respond to a freeze
 

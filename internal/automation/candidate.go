@@ -35,6 +35,7 @@ type pull struct {
 
 type change struct {
 	Name, Namespace, Container, Before, After string
+	Files                                     int // Zero denotes the original single Deployment path, including v1 journals.
 }
 
 var imageVersion = regexp.MustCompile(`^([a-z0-9._:/-]+:v?[0-9]+\.[0-9]+\.)([0-9]+)@sha256:([a-f0-9]{64})$`)
@@ -104,7 +105,7 @@ func classifyDeployment(doc *yaml.Node, before, after []byte) (change, bool) {
 		if err1 != nil || err2 != nil || newVersion <= oldVersion || strconv.Itoa(newVersion) != n[2] {
 			continue
 		}
-		return change{d.Metadata.Name, d.Metadata.Namespace, c.Name, c.Image, candidate}, true
+		return change{Name: d.Metadata.Name, Namespace: d.Metadata.Namespace, Container: c.Name, Before: c.Image, After: candidate}, true
 	}
 	return change{}, false
 }
@@ -121,31 +122,54 @@ func (a api) file(ctx context.Context, repo, path, sha string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(entry.Content)
 }
 
-func (a api) diff(ctx context.Context, repo string, p pull) (change, bool, error) {
-	if p.Changed != 1 {
+func (d change) count() int { return max(1, d.Files) }
+func (d change) subject() string {
+	if d.Files > 0 {
+		return d.Name + " dependencies"
+	}
+	return d.Name + " container image"
+}
+
+type changedFile struct{ Filename, Status string }
+
+func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (change, bool, error) {
+	repo := t.Repository
+	if p.Changed < 1 || p.Changed > 2 || !t.CIDriven && p.Changed != 1 {
 		return change{}, false, nil
 	}
-	var files []struct{ Filename, Status string }
-	if err := a.request(ctx, "GET", fmt.Sprintf("/repos/%s/pulls/%d/files", repo, p.Number), nil, &files); err != nil {
-		return change{}, false, err
-	}
-	if len(files) != 1 || files[0].Status != "modified" {
+	if len(files) != p.Changed {
 		return change{}, false, nil
 	}
-	path := files[0].Filename
-	if strings.HasPrefix(path, ".") || strings.Contains(path, ".sops.") || (!strings.HasSuffix(path, ".yaml") && !strings.HasSuffix(path, ".yml")) {
+	data := map[string]blobs{}
+	for _, f := range files {
+		path := f.Filename
+		if _, dup := data[path]; dup || f.Status != "modified" || !safePath(path) {
+			return change{}, false, nil
+		}
+		yaml := strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")
+		if !yaml && (!t.CIDriven || !dependencyFile(path)) {
+			return change{}, false, nil
+		}
+		before, err := a.file(ctx, repo, path, p.Base.SHA)
+		if err != nil {
+			return change{}, false, err
+		}
+		after, err := a.file(ctx, repo, path, p.Head.SHA)
+		if err != nil {
+			return change{}, false, err
+		}
+		if yaml && len(files) == 1 {
+			if c, ok := classify(before, after); ok {
+				return c, true, nil
+			}
+		}
+		data[path] = blobs{before, after}
+	}
+	if !t.CIDriven {
 		return change{}, false, nil
 	}
-	before, err := a.file(ctx, repo, path, p.Base.SHA)
-	if err != nil {
-		return change{}, false, err
-	}
-	after, err := a.file(ctx, repo, path, p.Head.SHA)
-	if err != nil {
-		return change{}, false, err
-	}
-	c, ok := classify(before, after)
-	return c, ok, nil
+	d, ok := dependencyChange(repo, data)
+	return d, ok, nil
 }
 
 func (p pull) trusted(repo, branch, bot string) bool {
