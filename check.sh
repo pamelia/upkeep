@@ -64,9 +64,11 @@ docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
 
 # Use an isolated registry, HTTP Git transport and GitHub API with no egress.
 printf 'ghs_localfixture' > "$tmp/auth/token"
-for propose in false true; do
+for fixture in dry-run npm go; do
+  propose=true
+  if [[ "$fixture" == dry-run ]]; then propose=false; fi
   docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
     --security-opt no-new-privileges -v "$tmp/auth:/run/upkeep:ro" \
-    -v "$PWD/test/proposal.cjs:/test.cjs:ro" -e HOME=/tmp -e UPKEEP_PROPOSE="$propose" \
+    -v "$PWD/test/proposal.cjs:/test.cjs:ro" -e HOME=/tmp -e FIXTURE="$fixture" -e UPKEEP_PROPOSE="$propose" \
     -e UPKEEP_REPOSITORY=example/service --entrypoint node upkeep:check /test.cjs
 done

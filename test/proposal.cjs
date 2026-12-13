@@ -14,9 +14,16 @@ git('init', '-q', '-b', 'main', 'source');
 process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
+const go = process.env.FIXTURE === 'go';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
-fs.writeFileSync('package.json', JSON.stringify(original));
-git('add', 'package.json');
+if (go) {
+  fs.writeFileSync('go.mod', 'module example.org/service\n\ngo 1.27.4\n');
+  fs.writeFileSync('service.go', 'package service\n');
+  git('add', 'go.mod', 'service.go');
+} else {
+  fs.writeFileSync('package.json', JSON.stringify(original));
+  git('add', 'package.json');
+}
 git('commit', '-qm', 'chore: seed repository');
 fs.mkdirSync('/tmp/example');
 git('clone', '-q', '--bare', '.', '/tmp/example/service.git');
@@ -72,6 +79,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (path.endsWith('/graphql')) return respond({data: {viewer, repository}});
   if (path === '/meta' || path === '/') return respond({installed_version: '3.19.0'});
+  if (path === '/go/releases') {
+    return respond([{version: 'go1.27.5', stable: true}, {version: 'go1.27.4', stable: true}]);
+  }
   if (path === '/npm/test-dep') {
     return respond({
       name: 'test-dep', 'dist-tags': {latest},
@@ -116,6 +126,7 @@ server.listen(8899, '127.0.0.1', async () => {
   try {
     fs.writeFileSync('/tmp/config.js', `
       const config = require('/opt/upkeep/propose.js');
+      config.customDatasources.goReleases.defaultRegistryUrlTemplate = 'http://127.0.0.1:8899/go/releases';
       module.exports = {...config, endpoint: 'http://127.0.0.1:8899/api/v3/',
         internalHostAccess: 'allow', npmrc: 'registry=${registry}',
         packageRules: [...config.packageRules, {matchDatasources:['npm'], registryUrls:['${registry}']}],
@@ -135,6 +146,12 @@ server.listen(8899, '127.0.0.1', async () => {
     const [pr] = pulls;
     assert.equal(pr.base, 'main');
     assert.match(pr.head, /^example:mp\/upkeep\//);
+    if (go) {
+      assert.match(pr.title, /^chore\(deps\): .*1\.27\.5/);
+      assert.match(git('show', pr.head.split(':')[1] + ':go.mod'), /^go 1\.27\.5$/m);
+      console.log('Created a fixture PR from stable Go releases without timestamps');
+      return;
+    }
     assert.match(pr.title, /^chore\(deps\): .*1\.0\.1/);
     const changed = JSON.parse(git('show', pr.head.split(':')[1] + ':package.json'));
     assert.equal(changed.dependencies['test-dep'], '1.0.1');
