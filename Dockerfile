@@ -1,4 +1,26 @@
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS toolchain
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS npm
+# Reuse the patched tar package from Renovate in the final image.
+# npm reads bundled dependencies even in package-lock-only mode. Adapt
+# pacote's stream consumer to tar 8's async input API without changing its
+# extraction options. Review this patch whenever the pinned source changes.
+WORKDIR /usr/local/lib/node_modules/npm/node_modules
+RUN rm -r tar && echo '97dbf9a402ad3329c517aa35928da4c115a2e3a77b51f513729a8e253ee1144a  pacote/lib/fetcher.js' | sha256sum -c -
+RUN node <<'JS'
+const fs = require('node:fs');
+const path = 'pacote/lib/fetcher.js';
+const source = fs.readFileSync(path, 'utf8');
+const patched = source.replace(/  #extract \(dest, tarball\) \{[\s\S]*?^  \}/m, `  async #extract (dest, tarball) {
+    await tar.x({ ...this.#tarxOptions({ cwd: dest }), input: tarball })
+    return {
+      resolved: this.resolved,
+      integrity: this.integrity && String(this.integrity),
+      from: this.from,
+    }
+  }`);
+if (patched === source) throw new Error('unexpected pacote source');
+fs.writeFileSync(path, patched);
+JS
 FROM ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69
 # The pinned image also bundles tar 7 for Yarn and node-gyp. Use Renovate's
 # patched copy for both consumers. Recheck this override on base image bumps.
@@ -12,6 +34,12 @@ RUN set -eu; cd /usr/local/renovate/node_modules/.pnpm; \
       fi; \
     done; \
     rm -r tar@7.5.24
+# The base provides Node.js without npm. With binarySource=global, Renovate
+# needs the CLI to refresh package-lock.json as well as package.json.
+COPY --from=npm /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s /usr/local/renovate/node_modules/.pnpm/tar@8.1.3/node_modules/tar /usr/local/lib/node_modules/npm/node_modules/tar && \
+    ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    npm --version
 # Renovate runs go mod tidy for Go proposals with binarySource=global.
 COPY --from=toolchain /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"

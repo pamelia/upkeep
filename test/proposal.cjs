@@ -22,7 +22,14 @@ if (go) {
   git('add', 'go.mod', 'service.go');
 } else {
   fs.writeFileSync('package.json', JSON.stringify(original));
-  git('add', 'package.json');
+  fs.writeFileSync('package-lock.json', JSON.stringify({
+    name: original.name, version: original.version, lockfileVersion: 3, requires: true,
+    packages: {
+      '': original,
+      'node_modules/test-dep': {version: '1.0.0', resolved: 'http://127.0.0.1:8899/npm/test-dep/-/test-dep-1.0.0.tgz'},
+    },
+  }));
+  git('add', 'package.json', 'package-lock.json');
 }
 git('commit', '-qm', 'chore: seed repository');
 fs.mkdirSync('/tmp/example');
@@ -43,6 +50,9 @@ const registry = 'http://127.0.0.1:8899/npm/';
 const old = '2024-01-03T00:00:00Z';
 const latest = '1.0.2';
 const versions = ['1.0.0', '1.0.1', latest];
+// Force npm to read the package archive while generating the lockfile.
+const bundled = {name: 'test-dep', version: '1.0.1', dependencies: {nested: '1.0.0'}, bundleDependencies: ['nested']};
+let archiveReads = 0;
 const pulls = [];
 const writes = [];
 const forbidden = [];
@@ -82,10 +92,21 @@ const server = http.createServer(async (req, res) => {
   if (path === '/go/releases') {
     return respond([{version: 'go1.27.5', stable: true}, {version: 'go1.27.4', stable: true}]);
   }
+  if (path === '/npm/test-dep/-/test-dep-1.0.1.tgz') {
+    archiveReads++;
+    fs.mkdirSync('/tmp/package/node_modules/nested', {recursive: true});
+    fs.writeFileSync('/tmp/package/package.json', JSON.stringify(bundled));
+    fs.writeFileSync('/tmp/package/node_modules/nested/package.json', JSON.stringify({name: 'nested', version: '1.0.0'}));
+    res.writeHead(200, {'Content-Type': 'application/octet-stream'});
+    return res.end(execFileSync('tar', ['-czf', '-', '-C', '/tmp', 'package']));
+  }
   if (path === '/npm/test-dep') {
     return respond({
       name: 'test-dep', 'dist-tags': {latest},
-      versions: Object.fromEntries(versions.map(version => [version, {name: 'test-dep', version}])),
+      versions: Object.fromEntries(versions.map(version => [version, {
+        ...(version === bundled.version ? bundled : {name: 'test-dep', version}),
+        dist: {tarball: `${registry}test-dep/-/test-dep-${version}.tgz`},
+      }])),
       time: {'1.0.0': old, '1.0.1': old, [latest]: new Date().toISOString()},
     });
   }
@@ -155,7 +176,12 @@ server.listen(8899, '127.0.0.1', async () => {
     assert.match(pr.title, /^chore\(deps\): .*1\.0\.1/);
     const changed = JSON.parse(git('show', pr.head.split(':')[1] + ':package.json'));
     assert.equal(changed.dependencies['test-dep'], '1.0.1');
-    console.log('Created a fixture PR for the mature version without writing statuses');
+    const lock = JSON.parse(git('show', pr.head.split(':')[1] + ':package-lock.json'));
+    assert.equal(lock.packages[''].dependencies['test-dep'], '1.0.1');
+    assert.equal(lock.packages['node_modules/test-dep'].version, '1.0.1');
+    assert.ok(archiveReads > 0);
+    assert.equal(lock.packages['node_modules/test-dep/node_modules/nested'].version, '1.0.0');
+    console.log('Created a fixture PR with a matching npm lockfile including a bundled dependency');
   } finally {
     server.close();
   }
