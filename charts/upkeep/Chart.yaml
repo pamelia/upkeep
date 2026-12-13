@@ -1,0 +1,5 @@
+apiVersion: v2
+name: upkeep
+description: Read-only release discovery for Flux GitRepository sources
+version: 0.1.0
+type: application

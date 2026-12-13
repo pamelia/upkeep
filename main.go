@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 type dependency struct {
@@ -62,16 +63,31 @@ func extract(r io.Reader, revision string) (inventory, error) {
 	return result, nil
 }
 
+func run(args []string) error {
+	switch {
+	case len(args) == 4 && args[0] == "fetch":
+		return fetch(args[1], args[2], args[3])
+	case len(args) == 2 && args[0] == "scan":
+		revision, err := os.ReadFile(filepath.Join(args[1], "revision"))
+		if err != nil {
+			return err
+		}
+		return lookup(filepath.Join(args[1], "source"), string(revision))
+	case len(args) == 3 && args[0] == "lookup":
+		return lookup(args[1], args[2])
+	case len(args) == 1:
+		result, err := extract(os.Stdin, args[0])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	default:
+		return errors.New("usage: upkeep REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR")
+	}
+}
+
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: upkeep REVISION < renovate.jsonl")
-		os.Exit(2)
-	}
-	result, err := extract(os.Stdin, os.Args[1])
-	if err == nil {
-		err = json.NewEncoder(os.Stdout).Encode(result)
-	}
-	if err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

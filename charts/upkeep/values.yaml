@@ -1,0 +1,5 @@
+image: ""
+imagePullSecrets: []
+fluxNamespace: flux-system
+sources: []
+schedule: "17 * * * *"
