@@ -58,8 +58,10 @@ spec:
                 - {name: HOME, value: /tmp}
                 - {name: GOPROXY, value: "https://proxy.golang.org"}
               resources:
-                requests: {cpu: 100m, memory: 256Mi}
-                limits: {cpu: "1", memory: 1Gi}
+                # Renovate and the package manager run concurrently when
+                # resolving a lockfile. Budget for both processes.
+                requests: {cpu: 100m, memory: 1Gi}
+                limits: {cpu: "1", memory: 2Gi}
               securityContext: *restricted
               volumeMounts:
                 - {name: auth, mountPath: /run/upkeep, readOnly: true}
