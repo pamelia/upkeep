@@ -81,6 +81,10 @@ Deployments across namespaces. The coordinator has no Kubernetes write access.
    release age where metadata permits. The proposer receives one scoped
    installation token on a memory volume. Only its init container mounts
    the signing key. Repository Renovate settings and package scripts are ignored.
+   Go toolchain directives can reach manual review without a timestamp
+   because the stable Go download feed omits release dates. Module updates
+   still require timestamps. Renovate does not post commit statuses.
+   GitHub Actions owns the required gate.
 3. Rehearse enableMerges, then enableRecovery there. Confirm deployment
    health and the failure path, including a failed recovery gate and a
    process restart after a merge. Require operator approval before applying
