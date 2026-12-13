@@ -62,6 +62,17 @@ if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "imag
   exit 1
 fi
 
+helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" \
+  --set proposalsOnly=true,propose=true,repairMode=preview > "$tmp/repair.yaml"
+test "$(grep -c '^kind:' "$tmp/repair.yaml")" -eq 2
+test "$(grep -Fc 'command: ["/usr/local/bin/upkeep", "propose"]' "$tmp/repair.yaml")" -eq 2
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/repair.yaml"
+if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" \
+  --set propose=true,repairMode=propose >/dev/null 2>&1; then
+  echo 'accepted automated repairs with the coordinator enabled' >&2
+  exit 1
+fi
+
 # A successful registry lookup alone does not exercise Go artifact updates.
 docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
   --cap-drop ALL --security-opt no-new-privileges -e HOME=/tmp -e GOPROXY=https://proxy.golang.org \

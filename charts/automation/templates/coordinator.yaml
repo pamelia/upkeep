@@ -10,6 +10,10 @@
 {{- $_ := set $sources .namespace true }}
 {{- $_ := set $repos .repository true }}
 {{- end }}
+{{- if and .Values.proposalsOnly (or .Values.enableMerges .Values.enableRecovery) }}{{ fail "proposal-only mode forbids merges and recovery" }}{{ end }}
+{{- if not (has .Values.repairMode (list "off" "preview" "propose")) }}{{ fail "invalid repair mode" }}{{ end }}
+{{- if and (ne .Values.repairMode "off") (not (and .Values.propose .Values.proposalsOnly)) }}{{ fail "repairs require proposal-only mode with proposals enabled" }}{{ end }}
+{{- if not .Values.proposalsOnly }}
 {{- $id := printf "%s-%s" .Release.Namespace .Release.Name }}
 apiVersion: v1
 kind: ConfigMap
@@ -128,4 +132,5 @@ spec:
             - name: journal
               persistentVolumeClaim:
                 claimName: {{ required "provide an existing journalClaim" .Values.journalClaim | quote }}
+{{- end }}
 {{- end }}

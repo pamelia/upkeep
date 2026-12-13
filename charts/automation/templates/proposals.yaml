@@ -36,6 +36,9 @@ spec:
               image: {{ $.Values.image | quote }}
               args: ["prepare", {{ $target.repository | quote }}, "/run/upkeep/token"]
               env:
+                {{- if ne $.Values.repairMode "off" }}
+                - &repair {name: UPKEEP_REPAIR, value: {{ $.Values.repairMode | quote }}}
+                {{- end }}
                 - &propose {name: UPKEEP_PROPOSE, value: {{ $.Values.propose | quote }}}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
@@ -50,13 +53,18 @@ spec:
           containers:
             - name: propose
               image: {{ $.Values.image | quote }}
-              {{- if $.Values.propose }}
+              {{- if ne $.Values.repairMode "off" }}
+              command: ["/usr/local/bin/upkeep", "propose"]
+              {{- else if $.Values.propose }}
               command: ["renovate"]
               {{- else }}
               args: ["preview"]
               {{- end }}
               env:
                 - *propose
+                {{- if ne $.Values.repairMode "off" }}
+                - *repair
+                {{- end }}
                 - {name: UPKEEP_REPOSITORY, value: {{ $target.repository | quote }}}
                 - {name: RENOVATE_CONFIG_FILE, value: /opt/upkeep/propose.js}
                 - {name: HOME, value: /tmp}

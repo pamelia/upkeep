@@ -202,3 +202,80 @@ merge or rollback before clearing Active and Frozen under review. Preserve
 Version and Quarantine. An absent journal refuses merge mode. Recover the
 existing volume before resuming. Never run two independent journals for the
 same production environment.
+
+## PRs without cluster access
+
+For a standalone installation use a restricted namespace, the App Secret from
+the registration step and an image you built and pushed. This example omits
+the coordinator, journal, cluster roles and deployment probes. The source and
+namespace identify the target for the chart. The jobs fetch from GitHub.
+
+```yaml
+# proposals.yaml
+enabled: true
+proposalsOnly: true
+propose: false
+proposalSchedule: "17 * * * *"
+appSecret: upkeep-app
+targets:
+  - repository: example/service
+    branch: main
+    source: service
+    namespace: flux-system
+```
+
+```sh
+helm template updates charts/automation -n updates -f proposals.yaml \
+  --set-string image="$IMAGE_WITH_DIGEST" > proposals-rendered.yaml
+kubectl apply --dry-run=server -f proposals-rendered.yaml
+```
+
+Review and apply the rendered file through your deployment system. With
+`propose: false`, inspect the read-only preview logs. To open real PRs, set
+`propose: true` and keep `proposalsOnly: true`. Your repository should enforce
+an Actions check named `upgrade-gate`. Its tests determine compatibility.
+To disable all GitHub writes, switch back to preview with `repairMode: "off"`
+and stop any already-running proposal jobs.
+
+## Repair a failed Go update
+
+While in PR-only mode, choose one of the following settings.
+
+| repairMode | Effect |
+| --- | --- |
+| `"off"` | No repair pass. The default. |
+| `preview` | Analyze failures and resolve proposed files in scratch space. Normal dependency PRs still run. |
+| `propose` | Also append at most one coordinated repair commit to an eligible PR for another CI run. |
+
+The repair pass reads up to 100 open PRs targeting main. It requires a failed
+GitHub Actions gate on the exact head, a matching compiler annotation from
+that suite and a single verified App commit based on current main. It only
+repairs indirect Go upgrades touching an existing go.mod and go.sum together.
+Unrelated failures, ambiguous diagnostics, forks, manual edits, replacements
+and unsupported projects stay in review. The resolver supports small Go
+modules with at most 60 regular source files and 4 MiB of Go source. It reads
+the immutable base, uses the public Go proxy and checksum database and
+disables VCS fallback, toolchain downloads and workspace mode. Avoid enabling
+this for private modules whose names cannot be disclosed to a registry.
+
+Upkeep uses `go mod graph` to identify consumers and selects stable patch or
+minor updates already discovered for the same manifest at least 48 hours
+after release. It starts from the base requirements and runs `go mod tidy`.
+Go may select an intermediate upgrade instead of the newest broken pin.
+Only an increase over the base version qualifies. Project tests run in CI.
+
+The `upkeep-repair` label reserves one attempt and tells Renovate to leave
+the branch alone. The commit specifies the expected head SHA. If that commit
+fails, inspect the branch and label before retrying manually. A failed
+second gate produces `exhausted`. The repaired PR requires human review even
+if it passes. No repair command merges, closes a PR or changes project code.
+
+For custom runners, set `UPKEEP_REPAIR` on both init and proposal containers.
+The init step writes its bot identity beside the token. Run `upkeep propose`
+to combine proposal and repair, or pipe the filtered lookup JSON lines from
+one completed run to `upkeep repair`. Only `UPKEEP_PROPOSE=true` together with
+`UPKEEP_REPAIR=propose` authorizes repair writes. Consume the JSON status rows
+(`would-repair`, `repaired`, `review`, `exhausted`, `error`) for notifications.
+An error can mean missing permissions, a stale head or a failed resolver.
+Review a labeled PR before removing the label. Never send raw Renovate debug
+logs to an alert endpoint.

@@ -1,6 +1,7 @@
 name: Check discovery
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -75,3 +76,18 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
           docker push "$image"
           docker inspect --format='{{index .RepoDigests 0}}' "$image" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

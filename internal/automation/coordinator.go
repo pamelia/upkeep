@@ -85,17 +85,11 @@ func (r *runner) tick(ctx context.Context) error {
 				continue
 			}
 			// A bot-authored PR can still be edited by another contributor.
-			var signed struct {
-				SHA     string
-				Author  struct{ Login string }
-				Commit  struct{ Verification struct{ Verified bool } }
-				Parents []struct{ SHA string }
-				Files   []changedFile
-			}
+			var signed signedCommit
 			if err := a.request(ctx, "GET", "/repos/"+t.Repository+"/commits/"+p.Head.SHA, nil, &signed); err != nil {
 				return err
 			}
-			if signed.SHA != p.Head.SHA || signed.Author.Login != p.User.Login || !signed.Commit.Verification.Verified || len(signed.Parents) != 1 || signed.Parents[0].SHA != p.Base.SHA {
+			if !signed.trusted(p) {
 				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "manual review: unverified head")
 				continue
 			}
@@ -250,4 +244,17 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 		return err
 	}
 	return r.recover(ctx, a, x)
+}
+
+type signedCommit struct {
+	SHA     string
+	Author  struct{ Login string }
+	Commit  struct{ Verification struct{ Verified bool } }
+	Parents []struct{ SHA string }
+	Files   []changedFile
+}
+
+func (signed signedCommit) trusted(p pull) bool {
+	return signed.SHA == p.Head.SHA && signed.Author.Login == p.User.Login && signed.Commit.Verification.Verified &&
+		len(signed.Parents) == 1 && signed.Parents[0].SHA == p.Base.SHA
 }

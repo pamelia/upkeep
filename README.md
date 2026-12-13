@@ -1,8 +1,40 @@
 # Upkeep
 
-Upkeep discovers dependencies from a Git revision and checks registries for
-available updates. Give it repositories to scan. It finds the package files,
-Flux charts, container images and Go modules itself.
+Upkeep runs scheduled dependency checks for GitHub repositories. It discovers
+Go modules, npm packages, Flux charts and container images, prepares dependency
+PRs with Renovate and uses your project’s CI to check compatibility.
+
+| Mode | Writes to GitHub | What you get |
+| --- | --- | --- |
+| Inventory or lookup | None | Dependency files, version candidates and lookup warnings |
+| Preview | None | A rehearsal of edits and lockfile generation |
+| PR only | Bot branches and PRs | Real CI results, with optional Go dependency repairs |
+| Promotion | Merges if separately enabled | Serialized Flux verification with optional recovery |
+
+Start with a [local inventory](#offline-inventory) or use the
+[GitHub App guide](AUTOMATION.md) for private repositories and PRs. All
+automation is opt-in. Keep installation keys, target lists and reports private.
+
+## Quick start
+
+Install Git, Docker, jq and the Go version in [go.mod](go.mod). Clone the
+repository and scan a local checkout, such as Upkeep itself.
+
+```sh
+git clone https://github.com/pamelia/upkeep.git
+cd upkeep
+./discover.sh . | jq '.managers | keys'
+```
+
+For a stable release, check out a [published tag](https://github.com/pamelia/upkeep/releases)
+before building. On a native Linux Docker host or Docker Desktop with a
+matching CPU architecture, build from source without registry credentials for
+Upkeep. To deploy, push the image to your registry and use its immutable digest.
+
+```sh
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o upkeep .
+docker build -t upkeep:local .
+```
 
 ## Offline inventory
 
@@ -119,3 +151,18 @@ updates and reports simulated changes, lockfile errors and held versions as
 JSON lines. It never runs project CI. For actual PRs the project's required
 `upgrade-gate` decides compatibility. The coordinator supports opt-in
 CI-driven dependency changes and status notifications per the runbook.
+
+
+## Release process
+
+Use Conventional Commits for squash merges. After checks and image publication
+on main, release-please maintains a version PR with the changelog and both
+chart versions. Review that PR and wait for the required check before merging.
+The next successful main workflow publishes the GitHub release and version
+tag. Container images are identified by commit SHA. A tag alone does not
+deploy software into a cluster.
+
+For forks, enable Actions and allow GitHub Actions to create pull requests
+in the repository workflow settings. If a bot-created release PR has no check
+run, dispatch the Check discovery workflow on its head branch. The dispatch
+runs verification only. Do not waive branch protection.

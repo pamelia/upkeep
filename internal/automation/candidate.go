@@ -21,6 +21,7 @@ type ref struct {
 	}
 }
 type pull struct {
+	Labels         []struct{ Name string }
 	Number         int
 	State, Title   string
 	User           struct{ Login string }

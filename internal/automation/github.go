@@ -160,5 +160,11 @@ func (a App) Prepare(ctx context.Context, repo, path string, write bool) error {
 		return err
 	}
 	_, err = file.WriteString(client.token)
-	return errors.Join(err, file.Close())
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if os.Getenv("UPKEEP_REPAIR") != "" {
+		return os.WriteFile(filepath.Join(filepath.Dir(path), "bot"), []byte(a.slug+"[bot]"), 0600)
+	}
+	return nil
 }

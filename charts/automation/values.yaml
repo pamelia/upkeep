@@ -1,5 +1,8 @@
 enabled: false
 propose: false
+# Omit the coordinator and all cluster access. Repairs require PR-only mode.
+proposalsOnly: false
+repairMode: "off"
 enableMerges: false
 enableRecovery: false
 image: ""
