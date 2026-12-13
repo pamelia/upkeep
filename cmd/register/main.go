@@ -43,7 +43,9 @@ func manifest(origin string) string {
 	data, _ := json.Marshal(map[string]any{
 		"url":          "https://github.com/pamelia/upkeep",
 		"redirect_url": origin + "/callback",
-		"public":       false, "hook_attributes": map[string]bool{"active": false},
+		// Providing hook_attributes requires a webhook URL even for an
+		// inactive hook. Upkeep polls GitHub and needs no webhook.
+		"public": false,
 		"default_permissions": map[string]string{
 			"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read", "actions": "read",
 		},

@@ -4,11 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestRegistrationForm(t *testing.T) {
+	h := registration{state: "nonce", host: "127.0.0.1:8123"}
+	req := httptest.NewRequest(http.MethodGet, "http://"+h.host+"/?state=nonce", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	_, rest, found := strings.Cut(w.Body.String(), `name="manifest" value="`)
+	value, _, closed := strings.Cut(rest, `"`)
+	if !found || !closed || w.Code != 200 {
+		t.Fatal("missing registration manifest")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(html.UnescapeString(value)), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["url"]) != `"https://github.com/pamelia/upkeep"` || string(fields["public"]) != "false" || fields["hook_attributes"] != nil || fields["default_events"] != nil {
+		t.Fatal("expected a private App with a homepage and no webhook configuration")
+	}
+}
 
 func TestRegistration(t *testing.T) {
 	var m struct {
