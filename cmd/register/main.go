@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -75,20 +74,28 @@ func convert(ctx context.Context, code string) (app, error) {
 	return a, nil
 }
 
-func encrypt(ctx context.Context, path, namespace string, a app) error {
+func encryptedSecret(ctx context.Context, path, namespace string, a app) ([]byte, error) {
 	data, err := json.Marshal(map[string]any{
 		"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
 		"metadata":   map[string]string{"name": "upkeep-app", "namespace": namespace},
 		"stringData": map[string]string{"app-id": fmt.Sprint(a.ID), "private-key.pem": a.Key, "slug": a.Slug},
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "sops", "encrypt", "--filename-override", path, "--input-type", "json", "--output-type", "yaml", "/dev/stdin")
 	cmd.Stdin = bytes.NewReader(data)
 	ciphertext, err := cmd.Output()
 	if err != nil || !bytes.Contains(ciphertext, []byte("ENC[")) || bytes.Contains(ciphertext, []byte("PRIVATE KEY")) || bytes.Contains(ciphertext, []byte(a.Key)) {
-		return errors.New("SOPS did not encrypt the private key")
+		return nil, errors.New("SOPS did not encrypt the private key")
+	}
+	return ciphertext, nil
+}
+
+func encrypt(ctx context.Context, path, namespace string, a app) error {
+	ciphertext, err := encryptedSecret(ctx, path, namespace, a)
+	if err != nil {
+		return err
 	}
 	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -162,16 +169,8 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	// Verify the exact SOPS rule before starting a one-time registration.
-	dir, err := os.MkdirTemp(filepath.Dir(*path), ".upkeep-preflight-")
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	probe := filepath.Join(dir, filepath.Base(*path))
-	if err := encrypt(ctx, probe, *namespace, app{ID: 1, Slug: "probe", Key: "preflight-value"}); err != nil {
-		fmt.Fprintln(os.Stderr, "SOPS preflight failed. Check the encryption rules before registering.")
-		os.RemoveAll(dir)
-		os.Exit(1)
+	if _, err := encryptedSecret(ctx, *path, *namespace, app{ID: 1, Slug: "probe", Key: "preflight-value"}); err != nil {
+		log.Fatal("SOPS preflight failed. Check the encryption rules before registering.")
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

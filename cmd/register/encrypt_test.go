@@ -31,6 +31,12 @@ func TestEncryptedSecret(t *testing.T) {
 	}
 	const path = "app.sops.yaml"
 	sample := app{ID: 5, Slug: "test-bot", Key: "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----\n"}
+	if _, err = encryptedSecret(context.Background(), path, "demo", sample); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("preflight wrote a file")
+	}
 	if err = encrypt(context.Background(), path, "demo", sample); err != nil {
 		t.Fatal(err)
 	}
