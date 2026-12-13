@@ -110,6 +110,10 @@ func LoadApp(dir string) (App, error) {
 }
 
 func (a App) installation(ctx context.Context, repo string, write bool) (api, error) {
+	return a.tokenFor(ctx, repo, write, false)
+}
+
+func (a App) tokenFor(ctx context.Context, repo string, write, proposer bool) (api, error) {
 	if !repositoryName.MatchString(repo) {
 		return api{}, errors.New("invalid repository name")
 	}
@@ -125,9 +129,15 @@ func (a App) installation(ctx context.Context, repo string, write bool) (api, er
 		level = "write"
 	}
 	_, name, _ := strings.Cut(repo, "/")
-	payload := map[string]any{"repositories": []string{name}, "permissions": map[string]string{
+	permissions := map[string]string{
 		"contents": level, "pull_requests": level, "checks": "read", "statuses": "read", "actions": "read",
-	}}
+	}
+	// Renovate queries repository.issues during initialization even when
+	// the dependency dashboard is disabled. The coordinator never needs it.
+	if proposer {
+		permissions["issues"] = "read"
+	}
+	payload := map[string]any{"repositories": []string{name}, "permissions": permissions}
 	var auth struct{ Token string }
 	if err := a.request(ctx, "POST", fmt.Sprintf("/app/installations/%d/access_tokens", inst.ID), payload, &auth); err != nil {
 		return api{}, err
@@ -141,7 +151,7 @@ func (a App) installation(ctx context.Context, repo string, write bool) (api, er
 // Prepare writes a short-lived token only to a new file in the memory-backed
 // volume shared with the proposal job. The signing key stays in the init container.
 func (a App) Prepare(ctx context.Context, repo, path string, write bool) error {
-	client, err := a.installation(ctx, repo, write)
+	client, err := a.tokenFor(ctx, repo, write, true)
 	if err != nil {
 		return err
 	}

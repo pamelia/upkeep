@@ -52,6 +52,7 @@ func TestCredentialScope(t *testing.T) {
 		t.Fatal("wrong JWT claims")
 	}
 	f := setup(t)
+	f.expectProposer = true
 	out := filepath.Join(dir, "token")
 	if err = f.r.app.Prepare(context.Background(), repo, out, false); err != nil {
 		t.Fatal(err)

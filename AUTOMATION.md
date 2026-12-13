@@ -22,8 +22,11 @@ cd /path/to/private-deployment-checkout
 Open the printed loopback link locally. Review the
 [GitHub App manifest](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
 choose a unique name and approve only the repositories to be managed. The
-private App requests contents and pull requests write, checks, statuses and
-Actions read, and no webhook or workflow write access. The helper checks the
+private App requests contents and pull requests write, plus read access to
+checks, statuses, issues and Actions. It has no webhook or workflow write
+access. Renovate reads issues when initializing a repository even with the
+dependency dashboard disabled. For older registrations, enable Issues read
+and approve the change on the installation. Only proposer tokens request it. The helper checks the
 callback session and writes a new encrypted Secret before opening installation.
 Keep the local process running throughout. If registration fails after GitHub
 creates the App, check the account settings and revoke any unused keys or App.
