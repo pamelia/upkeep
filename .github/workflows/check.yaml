@@ -22,10 +22,56 @@ jobs:
       - run: |
           go vet ./...
           go test -race ./...
-          shellcheck discover.sh
+          shellcheck discover.sh check.sh
       - name: Discover this revision without network access in the scanner
         run: |
           ./discover.sh . | jq -e --arg sha "$(git rev-parse HEAD)" '
             .revision == $sha and
             any(.managers.gomod[].deps[]; .depName == "go") and
             any(.managers["github-actions"][].deps[]; .depName == "actions/checkout")'
+      - name: Validate scheduled discovery with a synthetic Go module
+        run: |
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+          CGO_ENABLED=0 go build -trimpath -o upkeep .
+          docker build --tag upkeep:check .
+          ./check.sh
+      - name: Reject fixable high and critical vulnerabilities in the scanner
+        run: |
+          id=$(docker create aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36)
+          docker cp "$id:/usr/local/bin/trivy" "$RUNNER_TEMP/trivy"
+          docker rm "$id"
+          "$RUNNER_TEMP/trivy" image --image-src docker --config '' --ignorefile '' --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --no-progress --exit-code 1 upkeep:check
+
+  publish:
+    needs: upgrade-gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the release image
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o upkeep .
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" .
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the commit and record its digest
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          docker push "$image"
+          docker inspect --format='{{index .RepoDigests 0}}' "$image" >> "$GITHUB_STEP_SUMMARY"

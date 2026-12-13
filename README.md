@@ -1,9 +1,10 @@
 # Upkeep
 
-Upkeep inventories dependencies from a Git revision. Point it at a checkout to
-discover versions without maintaining a component list.
+Upkeep discovers dependencies from a Git revision and checks registries for
+available updates. Give it repositories to scan. It finds the package files,
+Flux charts, container images and Go modules itself.
 
-## Run locally
+## Offline inventory
 
 Install Docker and Go (see `go.mod`), then run
 
@@ -12,33 +13,93 @@ Install Docker and Go (see `go.mod`), then run
 jq '.managers | map_values([.[].deps[]] | length)' /tmp/inventory.json
 ```
 
-The first run downloads the pinned Renovate image. The scanner runs without
+The first run downloads a pinned Renovate image. Extraction runs without
 network access on a read-only archive of HEAD. It receives no Git history,
 working tree edits, host credentials or cluster access. Use a trusted checkout.
-Keep the inventory private since paths and dependency names can identify services.
+Keep reports private since paths and dependency names can identify services.
 
-Output includes the commit, package managers, source paths, versions, digests
-and skip reasons. Renovate handles standard manifests such as Go modules,
-Dockerfiles, npm, Python requirements and GitHub Actions. Upkeep also enables
-Flux and Kubernetes YAML discovery and recognizes tagged container images
-in inline Kustomize JSON patches. Check the exit status before using a report.
+## Check for updates
 
-This is an inventory of declarations. A base and an overlay can both appear.
-The tool does not resolve the effective runtime version, query registries for
-new releases, open PRs, merge changes or deploy anything.
+Build a Linux binary for the image architecture. For a native Docker host run
 
-## Design
+```sh
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o upkeep .
+docker build -t upkeep:check .
+./check.sh
+```
 
-Keep repository selection, credentials and environment configuration at the
-deployment site. Derive update candidates from package managers, lockfiles
-and rendered manifests. Use explicit dependency relationships such as Flux
-`dependsOn` to order rollouts. Ambiguous ownership or missing verification
-should block automatic promotion.
+To check a trusted repository, mount a clean archive. This mode queries public
+registries and may disclose package names to them. It does not open PRs, push
+commits or modify applications.
+
+```sh
+repo=/path/to/checkout
+revision=$(git -C "$repo" rev-parse HEAD)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -m 755 "$work/source"
+git -C "$repo" archive "$revision" | tar -xf - -C "$work/source"
+docker run --rm --read-only --tmpfs /tmp:rw,size=1g --cap-drop ALL \
+  --security-opt no-new-privileges -v "$work/source:/source:ro" \
+  upkeep:check lookup /source "$revision"
+```
+
+Each JSON line identifies an available update, a skipped declaration or a
+lookup warning. The final line counts checked, available, skipped and incomplete
+declarations. Available counts declarations with candidates, including repeats
+across files. A base and an overlay can both appear. These counts do not measure
+running software or distinct vulnerabilities. Disabled Kubernetes API metadata
+is excluded from the lookup totals.
+
+Check the exit status and the summary. A partial lookup may still produce useful
+results. Missing GitHub credentials, private images and rate limits can leave
+checks incomplete. There is no automatic promotion. An incomplete result must
+never authorize one.
+
+## Scheduled discovery on Kubernetes
+
+The Helm chart creates one hourly CronJob per named Flux GitRepository.
+Use a dedicated namespace where only trusted administrators can create pods.
+Pass the digest published by a successful main build and an existing registry
+pull secret if the image is private. Keep these values in the deployment repo.
+
+```yaml
+# values.yaml
+fluxNamespace: flux-system
+sources: [example-platform, example-service]
+schedule: "17 * * * *"
+imagePullSecrets: [{name: registry-reader}]
+```
+
+```sh
+helm template upkeep charts/upkeep -n discovery -f values.yaml \
+  --set-string image="$IMAGE_WITH_DIGEST"
+```
+
+The init container gets a short-lived service account token. RBAC permits
+only GET on the selected source objects. It requires a current Ready condition,
+checks the SHA-1 revision in the artifact URL and verifies the SHA-256 digest
+before extracting regular files. The archive limits are 32 MiB compressed,
+128 MiB of file contents and fewer than 20,000 entries. Links are rejected.
+
+The chart assumes the standard Flux source controller in the source namespace,
+the `cluster.local` DNS suffix and artifact port 9090. Its ingress rule allows
+job pods to reach that port. NetworkPolicy cannot restrict HTTP paths, so all
+artifacts served by that controller must be within the same trust boundary.
+The scanner mounts only the read-only checkout and temporary storage. It has no
+Kubernetes token or Git credentials. Reports go to the scan container's logs.
+A failed Job retries once. Each source retains two successes and three failures.
 
 ## Development
 
 ```sh
 go vet ./...
 go test -race ./...
-shellcheck discover.sh
+shellcheck discover.sh check.sh
 ```
+
+The integration check uses Docker, jq, Helm and kubeconform. It verifies a real
+Go version lookup and validates a two-source schedule. CI also scans the resulting
+image. The pinned Renovate image includes a vulnerable transitive copy of tar 7.
+The Dockerfile redirects its two consumers to Renovate's bundled tar 8 for this
+lookup-only image. Re-evaluate the override with each base image update.

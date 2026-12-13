@@ -1,0 +1,82 @@
+{{- if not (regexMatch "^[^ ]+@sha256:[a-f0-9]{64}$" .Values.image) }}
+{{- fail "pin the scanner image by SHA-256 digest" }}
+{{- end }}
+{{- range $name := .Values.sources }}
+{{- $job := printf "%s-%s" $.Release.Name $name }}
+{{- if gt (len $job) 52 }}{{ fail "CronJob name exceeds 52 characters" }}{{ end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  namespace: {{ $.Release.Namespace }}
+  name: {{ $job }}
+spec:
+  schedule: {{ $.Values.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/instance: {{ $.Release.Name }}
+            app.kubernetes.io/name: upkeep
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $.Release.Name }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          imagePullSecrets: {{ $.Values.imagePullSecrets | toJson }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12021
+            runAsGroup: 12021
+            fsGroup: 12021
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: fetch
+              image: {{ $.Values.image | quote }}
+              args: ["fetch", {{ $.Values.fluxNamespace | quote }}, {{ $name | quote }}, "/work"]
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              volumeMounts:
+                - {name: workspace, mountPath: /work}
+                - name: identity
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
+          containers:
+            - name: scan
+              image: {{ $.Values.image | quote }}
+              args: ["scan", "/work"]
+              securityContext: *restricted
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              volumeMounts:
+                - {name: workspace, mountPath: /work, readOnly: true}
+                - {name: scratch, mountPath: /tmp}
+          volumes:
+            - name: workspace
+              emptyDir: {sizeLimit: 160Mi}
+            - name: scratch
+              emptyDir: {sizeLimit: 1Gi}
+            - name: identity
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items: [{key: ca.crt, path: ca.crt}]
+{{- end }}
