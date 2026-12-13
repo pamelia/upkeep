@@ -26,6 +26,7 @@ module.exports = {
   prHourlyLimit: 2,
   prConcurrentLimit: 5,
   automerge: false,
+  stopUpdatingLabel: 'upkeep-repair',
   minimumReleaseAge: '48 hours',
   internalChecksFilter: 'strict',
   // The App reads statuses. Posting Renovate statuses would require a

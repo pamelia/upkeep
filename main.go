@@ -69,6 +69,12 @@ func extract(r io.Reader, revision string) (inventory, error) {
 
 func run(args []string) error {
 	switch {
+	case len(args) == 1 && args[0] == "propose":
+		return propose()
+	case len(args) == 1 && args[0] == "repair":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		return automation.Repair(ctx, os.Stdin, os.Stdout)
 	case len(args) == 1 && args[0] == "preview":
 		return preview()
 	case len(args) == 3 && (args[0] == "prepare" || args[0] == "reconcile"):
@@ -99,7 +105,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	default:
-		return errors.New("usage: upkeep preview | REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
+		return errors.New("usage: upkeep propose | repair | preview | REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
 	}
 }
 

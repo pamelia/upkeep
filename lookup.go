@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/pamelia/upkeep/internal/automation"
 )
 
 // Renovate logs can contain credentials and snippets of source. Project only
@@ -125,6 +128,30 @@ func lookup(dir, revision string) error {
 	cmd.Dir = filepath.Clean(dir)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/tmp", "LOG_LEVEL=debug", "LOG_FORMAT=json",
 		"RENOVATE_CONFIG_FILE=/opt/upkeep/lookup.js", "GOPROXY=https://proxy.golang.org"}
+	return runReport(cmd, cancel, os.Stdout, revision)
+}
+
+// Use one Renovate run for proposals and repair evidence. Only a filtered,
+// successful inventory can reach the repair command.
+func propose() error {
+	if os.Getenv("UPKEEP_PROPOSE") != "true" {
+		return errors.New("proposals disabled")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "renovate")
+	cmd.Env = append(os.Environ(), "LOG_FORMAT=json", "LOG_LEVEL=debug", "RENOVATE_AUTOMERGE=false", "RENOVATE_CONFIG_FILE=/opt/upkeep/propose.js")
+	var inventory bytes.Buffer
+	if err := runReport(cmd, cancel, &inventory, ""); err != nil {
+		return err
+	}
+	if _, err := os.Stdout.Write(inventory.Bytes()); err != nil {
+		return err
+	}
+	return automation.Repair(ctx, &inventory, os.Stdout)
+}
+
+func runReport(cmd *exec.Cmd, cancel context.CancelFunc, out io.Writer, revision string) error {
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -132,7 +159,7 @@ func lookup(dir, revision string) error {
 	if err = cmd.Start(); err != nil {
 		return err
 	}
-	err = report(pipe, os.Stdout, revision)
+	err = report(pipe, out, revision)
 	if err != nil {
 		cancel()
 	}

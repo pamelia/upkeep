@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "pull-request-title-pattern": "chore(release): publish ${version}",
+  "pull-request-header": "Publish the next Upkeep release with the following changes.",
+  "pull-request-footer": "Merging publishes the version tag and GitHub release after the main build passes.",
+  "packages": {
+    ".": {
+      "initial-version": "1.0.0",
+      "extra-files": [
+        {"type": "yaml", "path": "charts/upkeep/Chart.yaml", "jsonpath": "$.version"},
+        {"type": "yaml", "path": "charts/automation/Chart.yaml", "jsonpath": "$.version"}
+      ]
+    }
+  }
+}
