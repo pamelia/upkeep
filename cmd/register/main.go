@@ -26,7 +26,7 @@ import (
 var page = template.Must(template.New("start").Parse(`<!doctype html>
 <title>Register Upkeep</title>
 <h1>Register a private GitHub App</h1>
-<p>Upkeep requests repository contents and pull request write access, and read access to checks, actions and commit statuses.</p>
+<p>Upkeep requests repository contents and pull request write access, and read access to checks, actions, issues and commit statuses.</p>
 <p>Select only the repositories you want to manage on the installation screen. No webhooks are enabled.</p>
 <form method="post" action="https://github.com/settings/apps/new?state={{.State}}">
 <input type="hidden" name="manifest" value="{{.Manifest}}">
@@ -46,7 +46,7 @@ func manifest(origin string) string {
 		// inactive hook. Upkeep polls GitHub and needs no webhook.
 		"public": false,
 		"default_permissions": map[string]string{
-			"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read", "actions": "read",
+			"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read", "actions": "read", "issues": "read",
 		},
 	})
 	return string(data)

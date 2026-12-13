@@ -39,7 +39,7 @@ func TestRegistration(t *testing.T) {
 	if err := json.Unmarshal([]byte(manifest("http://127.0.0.1:8080")), &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Public || m.Redirect != "http://127.0.0.1:8080/callback" || len(m.Permissions) != 5 || m.Permissions["workflows"] != "" || m.Permissions["contents"] != "write" {
+	if m.Public || m.Redirect != "http://127.0.0.1:8080/callback" || len(m.Permissions) != 6 || m.Permissions["issues"] != "read" || m.Permissions["workflows"] != "" || m.Permissions["contents"] != "write" {
 		t.Fatal(m)
 	}
 	exchanges, saves := 0, 0

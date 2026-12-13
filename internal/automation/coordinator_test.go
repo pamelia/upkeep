@@ -56,6 +56,7 @@ func TestClassification(t *testing.T) {
 }
 
 type fixture struct {
+	expectProposer                                   bool
 	t                                                *testing.T
 	r                                                runner
 	tip, flux, image, actor, conclusion, checkSHA    string
@@ -150,6 +151,9 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 			f.t.Fatal("unexpected installation scope")
 		}
 		permissions := body["permissions"].(object)
+		if f.expectProposer && permissions["issues"] != "read" || !f.expectProposer && permissions["issues"] != nil {
+			f.t.Fatal("incorrect issue permission for token role")
+		}
 		if permissions["pull_requests"] != permissions["contents"] || permissions["checks"] != "read" {
 			f.t.Fatal("wrong permissions")
 		}
