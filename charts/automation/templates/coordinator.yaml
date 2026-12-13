@@ -103,6 +103,12 @@ spec:
             - name: coordinator
               image: {{ .Values.image | quote }}
               args: ["reconcile", "/settings/config.json", "/state"]
+              {{- with .Values.notificationSecret }}
+              env:
+                - name: UPKEEP_NOTIFY_URL
+                  valueFrom:
+                    secretKeyRef: {name: {{ . | quote }}, key: url}
+              {{- end }}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
                 limits: {cpu: 500m, memory: 256Mi}

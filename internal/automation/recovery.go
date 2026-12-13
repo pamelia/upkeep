@@ -41,7 +41,7 @@ func (r *runner) recover(ctx context.Context, a api, x *promotion) error {
 		if err = a.request(ctx, "GET", prefix+"/git/matching-refs/heads/"+branch, nil, &refs); err != nil {
 			return err
 		}
-		title := "revert(deps): restore " + x.Diff.Name + " container image"
+		title := "revert(deps): restore " + x.Diff.subject()
 		if len(refs) == 0 {
 			var c commit
 			body := map[string]any{"tree": original.Tree.SHA, "parents": []string{x.Merged}, "message": title}
@@ -66,7 +66,7 @@ func (r *runner) recover(ctx context.Context, a api, x *promotion) error {
 				return r.freeze("unexpected recovery branch contents")
 			}
 		}
-		body := map[string]string{"title": title, "base": t.Branch, "head": branch, "body": fmt.Sprintf("Restore the previous image after deployment verification failed for #%d.", x.Number)}
+		body := map[string]string{"title": title, "base": t.Branch, "head": branch, "body": fmt.Sprintf("Restore the previous dependency state after deployment verification failed for #%d.", x.Number)}
 		return a.request(ctx, "POST", prefix+"/pulls", body, nil)
 	}
 	p, err := a.pull(ctx, t.Repository, existing[0].Number)

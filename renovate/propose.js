@@ -45,8 +45,31 @@ module.exports = {
     {matchPackageNames: ['ghcr.io/' + repo, 'ghcr.io/' + repo + '/**'], enabled: false},
     {matchManagers: ['flux'], matchDatasources: ['helm'], additionalBranchPrefix: '{{parentDir}}-'},
     {matchManagers: ['gomod'], postUpdateOptions: ['gomodTidy']},
+    // Release trains share APIs. Leave independently versioned pseudo-versions
+    // (e.g. utils and kube-openapi) on their own branches.
+    {
+      matchManagers: ['gomod'],
+      matchPackageNames: ['/^k8s[.]io[/]/'],
+      matchCurrentVersion: '/^v?0[.][1-9][0-9]*[.][0-9]+$/',
+      matchUpdateTypes: ['minor', 'patch'],
+      groupName: 'Kubernetes Go modules',
+      additionalBranchPrefix: '{{parentDir}}-',
+    },
+    {
+      matchManagers: ['npm'],
+      matchPackageNames: ['eslint', '@eslint/js', 'eslint-plugin-*', 'typescript-eslint'],
+      matchUpdateTypes: ['major'],
+      groupName: 'ESLint peers',
+      additionalBranchPrefix: '{{parentDir}}-',
+    },
+    {
+      matchManagers: ['npm'],
+      matchPackageNames: ['react', 'react-dom', '@types/react', '@types/react-dom'],
+      groupName: 'React and React DOM',
+      additionalBranchPrefix: '{{parentDir}}-',
+    },
     // The stable Go download feed has no release dates. Toolchain changes
-    // are always review-only. Keep timestamps required for module updates.
+    // still require CI. Keep timestamps required for module updates.
     {
       matchManagers: ['gomod'],
       matchDepTypes: ['golang', 'toolchain'],

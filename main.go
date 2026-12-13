@@ -69,6 +69,8 @@ func extract(r io.Reader, revision string) (inventory, error) {
 
 func run(args []string) error {
 	switch {
+	case len(args) == 1 && args[0] == "preview":
+		return preview()
 	case len(args) == 3 && (args[0] == "prepare" || args[0] == "reconcile"):
 		app, err := automation.LoadApp("/run/app")
 		if err != nil {
@@ -97,7 +99,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	default:
-		return errors.New("usage: upkeep REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
+		return errors.New("usage: upkeep preview | REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
 	}
 }
 

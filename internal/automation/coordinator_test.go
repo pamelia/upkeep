@@ -57,6 +57,10 @@ func TestClassification(t *testing.T) {
 
 type fixture struct {
 	expectProposer                                   bool
+	files                                            map[string]blobs
+	revision                                         string
+	writeTokens                                      int
+	missingGate, failedRecheck                       bool
 	t                                                *testing.T
 	r                                                runner
 	tip, flux, image, actor, conclusion, checkSHA    string
@@ -68,7 +72,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, tip: base, flux: base, image: oldImage, actor: "demo[bot]", conclusion: "success", checkSHA: head, appID: 15368, status: 200}
 	client := &http.Client{Transport: f}
-	f.r = runner{now: time.Unix(100000, 0).UTC(), dir: t.TempDir(), app: App{api{client, "https://github.test", "jwt"}, "demo"}, verifier: verifier{api{client, "https://kube.test", "cluster"}, client}, config: config{Targets: []Target{{repo, "main", "gitops", "source", []Probe{{"https://probe.test/health", 200}}}}}}
+	f.r = runner{now: time.Unix(100000, 0).UTC(), dir: t.TempDir(), app: App{api{client, "https://github.test", "jwt"}, "demo"}, verifier: verifier{api{client, "https://kube.test", "cluster"}, client}, config: config{Targets: []Target{{repo, "main", "gitops", "source", []Probe{{"https://probe.test/health", 200}}, false}}}}
 	if err := f.r.load(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +105,9 @@ func (f *fixture) advance(n int) {
 }
 func (f *fixture) pr(n int) pull {
 	p := pull{Number: n, State: "open", Changed: 1, Mergeable: new(true), MergeableState: "clean"}
+	if f.files != nil {
+		p.Changed = len(f.files)
+	}
 	p.Head.Repo.FullName = repo
 	p.Base.Repo.FullName = repo
 	p.User.Login = f.actor
@@ -140,6 +147,17 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		data, _ := json.Marshal(value)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
 	}
+	if file, ok := strings.CutPrefix(path, "/contents/"); ok && f.files != nil {
+		data, found := f.files[file]
+		if !found {
+			f.t.Fatal("unknown file")
+		}
+		contents := data.before
+		if req.URL.Query().Get("ref") == head {
+			contents = data.after
+		}
+		return respond(object{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString(contents)})
+	}
 	switch path {
 	case "/installation":
 		if token != "Bearer jwt" {
@@ -156,6 +174,9 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if permissions["pull_requests"] != permissions["contents"] || permissions["checks"] != "read" {
 			f.t.Fatal("wrong permissions")
+		}
+		if permissions["contents"] == "write" {
+			f.writeTokens++
 		}
 		return respond(object{"token": permissions["contents"]})
 	case "/pulls":
@@ -180,8 +201,6 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		return respond(f.pr(1))
 	case "/pulls/2":
 		return respond(f.pr(2))
-	case "/pulls/1/files":
-		return respond([]object{{"filename": "app/web.yaml", "status": "modified"}})
 	case "/contents/app/web.yaml":
 		image := oldImage
 		if req.URL.Query().Get("ref") == head {
@@ -190,6 +209,12 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		return respond(object{"type": "file", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(manifest(image)))})
 	case "/commits/" + head + "/check-runs", "/commits/" + revert + "/check-runs":
 		f.gateReads++
+		if f.missingGate {
+			return respond(object{"total_count": 0, "check_runs": []object{}})
+		}
+		if f.failedRecheck && f.gateReads == 2 {
+			f.conclusion = "failure"
+		}
 		sha := f.checkSHA
 		if strings.Contains(path, revert) {
 			sha = revert
@@ -198,7 +223,14 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	case "/compare/" + base + "..." + head, "/compare/" + merged + "..." + revert:
 		return respond(object{"behind_by": f.behind, "status": "ahead"})
 	case "/commits/" + head:
-		return respond(object{"sha": head, "author": object{"login": "demo[bot]"}, "commit": object{"verification": object{"verified": !f.unsigned}}, "parents": []object{{"sha": base}}})
+		files := []changedFile{{"app/web.yaml", "modified"}}
+		if f.files != nil {
+			files = nil
+			for path := range f.files {
+				files = append(files, changedFile{path, "modified"})
+			}
+		}
+		return respond(object{"files": files, "sha": head, "author": object{"login": "demo[bot]"}, "commit": object{"verification": object{"verified": !f.unsigned}}, "parents": []object{{"sha": base}}})
 	case "/git/ref/heads/main":
 		return respond(object{"object": object{"sha": f.tip}})
 	case "/git/commits/" + base, "/git/commits/" + head, "/git/commits/" + merged, "/git/commits/" + revert, "/git/commits/" + restored:
@@ -255,6 +287,7 @@ func (f *fixture) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		res, _ := respond(nil)
 		res.StatusCode = f.status
+		res.Header = http.Header{"X-Upkeep-Revision": {f.revision}}
 		return res, nil
 	}
 	f.t.Fatalf("unexpected request %s %s", req.Method, path)

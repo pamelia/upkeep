@@ -5,6 +5,8 @@ enableRecovery: false
 image: ""
 imagePullSecrets: []
 appSecret: upkeep-app
+# Optional Secret with key url for coordinator status transitions.
+notificationSecret: ""
 proposalSchedule: "37 * * * *"
 # An existing persistent volume claim with POSIX locks and atomic rename.
 journalClaim: ""
