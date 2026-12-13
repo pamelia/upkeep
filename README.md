@@ -102,4 +102,10 @@ The integration check uses Docker, jq, Helm and kubeconform. It verifies a real
 Go version lookup and validates a two-source schedule. CI also scans the resulting
 image. The pinned Renovate image includes a vulnerable transitive copy of tar 7.
 The Dockerfile redirects its two consumers to Renovate's bundled tar 8 for this
-lookup-only image. Re-evaluate the override with each base image update.
+image. Re-evaluate the override with each base image update.
+
+## Optional automation
+
+See [GitHub App setup and rollout controls](AUTOMATION.md) for the separate
+proposal and verification jobs. They are disabled by default. The discovery
+chart never mounts an App credential.

@@ -3,12 +3,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"time"
+
+	"github.com/pamelia/upkeep/internal/automation"
 )
 
 type dependency struct {
@@ -65,6 +69,17 @@ func extract(r io.Reader, revision string) (inventory, error) {
 
 func run(args []string) error {
 	switch {
+	case len(args) == 3 && (args[0] == "prepare" || args[0] == "reconcile"):
+		app, err := automation.LoadApp("/run/app")
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if args[0] == "prepare" {
+			return app.Prepare(ctx, args[1], args[2], os.Getenv("UPKEEP_PROPOSE") == "true")
+		}
+		return app.Reconcile(ctx, args[1], args[2])
 	case len(args) == 4 && args[0] == "fetch":
 		return fetch(args[1], args[2], args[3])
 	case len(args) == 2 && args[0] == "scan":
@@ -82,7 +97,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	default:
-		return errors.New("usage: upkeep REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR")
+		return errors.New("usage: upkeep REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
 	}
 }
 

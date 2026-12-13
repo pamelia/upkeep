@@ -1,0 +1,65 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestRegistration(t *testing.T) {
+	var m struct {
+		Public      bool
+		Redirect    string            `json:"redirect_url"`
+		Permissions map[string]string `json:"default_permissions"`
+	}
+	if err := json.Unmarshal([]byte(manifest("http://127.0.0.1:8080")), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Public || m.Redirect != "http://127.0.0.1:8080/callback" || len(m.Permissions) != 5 || m.Permissions["workflows"] != "" || m.Permissions["contents"] != "write" {
+		t.Fatal(m)
+	}
+	exchanges, saves := 0, 0
+	h := registration{state: "nonce", host: "127.0.0.1:8123", done: make(chan struct{}),
+		exchange: func(_ context.Context, code string) (app, error) {
+			exchanges++
+			if code != "ok" {
+				t.Fatalf("unexpected code %q", code)
+			}
+			return app{ID: 1, Slug: "demo", Key: "synthetic"}, nil
+		},
+		save: func(_ context.Context, a app) error {
+			saves++
+			if saves == 1 {
+				return errors.New("SOPS unavailable")
+			}
+			if a.Key != "synthetic" {
+				t.Fatal("missing key on retry")
+			}
+			return nil
+		}}
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/?state=nonce", 200}, {"/callback?state=other", 403},
+		{"/callback?state=nonce&code=ok", 500}, {"/callback?state=nonce&code=ok", 303},
+		{"/callback?state=nonce&code=ok", 410},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "http://"+h.host+tc.path, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "synthetic") {
+			t.Fatalf("response: %v", w.Code)
+		}
+		if tc.want == 303 && w.Header().Get("Location") != "https://github.com/apps/demo/installations/new" {
+			t.Fatal("incorrect redirect")
+		}
+	}
+	if exchanges != 1 || saves != 2 || h.pending.Key != "" {
+		t.Fatal("unexpected credential lifecycle")
+	}
+}
