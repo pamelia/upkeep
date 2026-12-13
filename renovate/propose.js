@@ -28,6 +28,14 @@ module.exports = {
   automerge: false,
   minimumReleaseAge: '48 hours',
   internalChecksFilter: 'strict',
+  // The App reads statuses. Posting Renovate statuses would require a
+  // separate write permission and can abort PR creation after the push.
+  statusCheckNames: {
+    minimumReleaseAge: null,
+    artifactError: null,
+    configValidation: null,
+    mergeConfidence: null,
+  },
   packageRules: [
     ...config.packageRules,
     // CI changes need separate authority. Inline deployment overrides,

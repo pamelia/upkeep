@@ -1,0 +1,145 @@
+// Exercise the actual Renovate binary with a loopback GitHub and npm fixture.
+// Run only in the isolated container created by check.sh.
+const assert = require('node:assert/strict');
+const {execFile, execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const {promisify} = require('node:util');
+
+function git(...args) {
+  return execFileSync('git', args).toString().trim();
+}
+process.chdir('/tmp');
+git('init', '-q', '-b', 'main', 'source');
+process.chdir('/tmp/source');
+git('config', '--global', 'user.name', 'Fixture');
+git('config', '--global', 'user.email', 'fixture@example.org');
+const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
+fs.writeFileSync('package.json', JSON.stringify(original));
+git('add', 'package.json');
+git('commit', '-qm', 'chore: seed repository');
+fs.mkdirSync('/tmp/example');
+git('clone', '-q', '--bare', '.', '/tmp/example/service.git');
+process.chdir('/tmp/example/service.git');
+git('config', 'http.receivepack', 'true');
+const sha = git('rev-parse', 'main');
+const viewer = {login: 'unit[bot]', databaseId: 42};
+const repository = {
+  id: 'fixture', nameWithOwner: 'example/service',
+  defaultBranchRef: {name: 'main', target: {oid: sha}},
+  isFork: false, isArchived: false, autoMergeAllowed: false,
+  hasIssuesEnabled: false, hasVulnerabilityAlertsEnabled: false,
+  squashMergeAllowed: true, issues: {nodes: []},
+  pullRequests: {nodes: [], pageInfo: {hasNextPage: false}},
+};
+const registry = 'http://127.0.0.1:8899/npm/';
+const old = '2024-01-03T00:00:00Z';
+const latest = '1.0.2';
+const versions = ['1.0.0', '1.0.1', latest];
+const pulls = [];
+const writes = [];
+const forbidden = [];
+
+function transport(req, res, url, input) {
+  const output = execFileSync('git', ['http-backend'], {input, env: {
+    ...process.env, GIT_PROJECT_ROOT: '/tmp', GIT_HTTP_EXPORT_ALL: '1',
+    PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), REMOTE_USER: 'unit',
+    REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers['content-type'] || '',
+    CONTENT_LENGTH: String(input.length),
+  }});
+  const end = output.indexOf('\r\n\r\n');
+  for (const header of output.subarray(0, end).toString().split('\r\n')) {
+    const [key, ...value] = header.split(': ');
+    res.setHeader(key, value.join(': '));
+  }
+  res.end(output.subarray(end + 4));
+}
+
+const server = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const input = Buffer.concat(chunks);
+  const url = new URL(req.url, registry);
+  const path = url.pathname.replace('/api/v3', '').replace('/repos/example/service', '');
+  if (req.method === 'POST' && !path.endsWith('/graphql') && !path.endsWith('/git-upload-pack')) {
+    writes.push(path);
+  }
+  if (path.startsWith('/example/service.git/')) return transport(req, res, url, input);
+  const body = input.length ? JSON.parse(input) : {};
+  function respond(value, code = 200) {
+    res.writeHead(code, {'Content-Type': 'application/json', 'x-github-enterprise-version': '3.19.0'});
+    res.end(JSON.stringify(value));
+  }
+  if (path.endsWith('/graphql')) return respond({data: {viewer, repository}});
+  if (path === '/meta' || path === '/') return respond({installed_version: '3.19.0'});
+  if (path === '/npm/test-dep') {
+    return respond({
+      name: 'test-dep', 'dist-tags': {latest},
+      versions: Object.fromEntries(versions.map(version => [version, {name: 'test-dep', version}])),
+      time: {'1.0.0': old, '1.0.1': old, [latest]: new Date().toISOString()},
+    });
+  }
+  // The actual Git transport has already pushed the candidate to a temporary
+  // ref. Reuse its tree and SHA in place of GitHub's signed commit.
+  if (path === '/git/trees' || path === '/git/commits') {
+    const commit = git('rev-list', '--all', '--not', 'main').split('\n')[0];
+    const tree = git('rev-parse', commit + '^{tree}');
+    if (path === '/git/trees') return respond({sha: tree}, 201);
+    assert.deepEqual(body.parents, [sha]);
+    assert.equal(body.tree, tree);
+    return respond({sha: commit}, 201);
+  }
+  if (path.startsWith('/git/commits/')) return respond({sha: path.split('/').pop()});
+  if (path === '/git/refs' && req.method === 'POST') {
+    assert.match(body.ref, /^refs\/heads\/mp\/upkeep\//);
+    git('update-ref', body.ref, body.sha);
+    return respond(body, 201);
+  }
+  if (path === '/pulls' && req.method === 'POST') {
+    pulls.push(body);
+    const ref = body.head.split(':')[1];
+    return respond({
+      ...body, user: viewer, head: {ref, sha: git('rev-parse', ref), repo: {full_name: repository.nameWithOwner}},
+      base: {ref: 'main', sha}, state: 'open', number: 1, node_id: '1', labels: [],
+      created_at: old, updated_at: old, html_url: 'http://127.0.0.1:8899/example/service/pull/1',
+    }, 201);
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    forbidden.push([req.method, path]);
+    return respond({message: 'Resource not accessible by integration'}, 403);
+  }
+  if (path.includes('/matching-refs/') || path === '/pulls' || path.endsWith('/statuses')) return respond([]);
+  return respond({message: 'Not Found'}, 404);
+});
+
+server.listen(8899, '127.0.0.1', async () => {
+  try {
+    fs.writeFileSync('/tmp/config.js', `
+      const config = require('/opt/upkeep/propose.js');
+      module.exports = {...config, endpoint: 'http://127.0.0.1:8899/api/v3/',
+        internalHostAccess: 'allow', npmrc: 'registry=${registry}',
+        packageRules: [...config.packageRules, {matchDatasources:['npm'], registryUrls:['${registry}']}],
+      };`);
+    await promisify(execFile)('renovate', [], {timeout: 45000, env: {
+      ...process.env, RENOVATE_CONFIG_FILE: '/tmp/config.js',
+    }});
+    assert.deepEqual(forbidden, []);
+    assert.equal(git('rev-parse', 'main'), sha);
+    if (process.env.UPKEEP_PROPOSE !== 'true') {
+      assert.deepEqual(writes, []);
+      assert.deepEqual(pulls, []);
+      console.log('Read-only rehearsal made no Git or API writes');
+      return;
+    }
+    assert.equal(pulls.length, 1);
+    const [pr] = pulls;
+    assert.equal(pr.base, 'main');
+    assert.match(pr.head, /^example:mp\/upkeep\//);
+    assert.match(pr.title, /^chore\(deps\): .*1\.0\.1/);
+    const changed = JSON.parse(git('show', pr.head.split(':')[1] + ':package.json'));
+    assert.equal(changed.dependencies['test-dep'], '1.0.1');
+    console.log('Created a fixture PR for the mature version without writing statuses');
+  } finally {
+    server.close();
+  }
+});
