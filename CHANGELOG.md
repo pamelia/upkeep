@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/pamelia/upkeep/compare/v1.1.0...v1.1.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **automation:** check proposals against the live target branch ([0d5ae88](https://github.com/pamelia/upkeep/commit/0d5ae88c69c5d9a467c6236dd7b052967e1063db))
+
 ## [1.1.0](https://github.com/pamelia/upkeep/compare/v1.0.1...v1.1.0) (2026-12-14)
 
 
