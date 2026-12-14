@@ -42,6 +42,18 @@ func (a api) pull(ctx context.Context, repo string, num int) (pull, error) {
 	return p, err
 }
 
+// GitHub can return the original base SHA even after the target branch
+// changes. Use the actual target ref for the comparison, signed history,
+// dependency blobs and Flux checks. The final write checks the tip again.
+func (a api) currentPull(ctx context.Context, t Target, num int) (pull, error) {
+	p, err := a.pull(ctx, t.Repository, num)
+	if err != nil || p.Base.Ref != t.Branch || p.Base.Repo.FullName != t.Repository || !commitID.MatchString(p.Base.SHA) {
+		return p, err
+	}
+	p.Base.SHA, err = a.tip(ctx, t)
+	return p, err
+}
+
 func (r *runner) tick(ctx context.Context) error {
 	if r.Frozen != "" {
 		return fmt.Errorf("circuit open: %s", r.Frozen)
@@ -90,7 +102,7 @@ func (r *runner) tick(ctx context.Context) error {
 			if !item.trusted(t.Repository, t.Branch, r.app.slug+"[bot]") {
 				continue
 			}
-			p, err := a.pull(ctx, t.Repository, item.Number)
+			p, err := a.currentPull(ctx, t, item.Number)
 			if err != nil {
 				return err
 			}
@@ -161,7 +173,7 @@ func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
 		return errors.New("writes disabled")
 	}
 	t := x.Target
-	p, err := a.pull(ctx, t.Repository, x.Number)
+	p, err := a.currentPull(ctx, t, x.Number)
 	if err != nil {
 		return err
 	}
