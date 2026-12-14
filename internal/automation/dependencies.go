@@ -52,7 +52,7 @@ func dependencyChange(repo string, files map[string]blobs) (change, bool) {
 		fmt.Fprintf(before, "%s\x00%s\x00%x", repo, file, sha256.Sum256(files[file].before))
 		fmt.Fprintf(after, "%s\x00%s\x00%x", repo, file, sha256.Sum256(files[file].after))
 	}
-	return change{Name: kind, Files: len(paths), Before: fmt.Sprintf("%x", before.Sum(nil)), After: fmt.Sprintf("%x", after.Sum(nil))}, true
+	return change{Directory: dir, Name: kind, Files: len(paths), Before: fmt.Sprintf("%x", before.Sum(nil)), After: fmt.Sprintf("%x", after.Sum(nil))}, true
 }
 
 func safePath(file string) bool {

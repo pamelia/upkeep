@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ type pull struct {
 }
 
 type change struct {
+	Directory                                 string
 	Name, Namespace, Container, Before, After string
 	Files                                     int // Zero denotes the original single Deployment path, including v1 journals.
 }
@@ -160,7 +162,7 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 			return change{}, false, err
 		}
 		if yaml && len(files) == 1 {
-			if c, ok := classify(before, after); ok {
+			if c, ok := classify(before, after); ok && len(t.Deliveries) == 0 {
 				return c, true, nil
 			}
 		}
@@ -170,12 +172,21 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 		return change{}, false, nil
 	}
 	d, ok := dependencyChange(repo, data)
+	if ok && len(t.Deliveries) > 0 {
+		_, ok = t.delivery(d)
+		if ok && d.Name == "npm" {
+			ok = registryLock(data[path.Join(d.Directory, "package-lock.json")])
+		}
+	}
 	return d, ok, nil
 }
 
 func (p pull) trusted(repo, branch, bot string) bool {
+	return p.owned(repo, branch, bot) && strings.HasPrefix(p.Head.Ref, "mp/upkeep/")
+}
+func (p pull) owned(repo, branch, bot string) bool {
 	return p.User.Login == bot && p.Head.Repo.FullName == repo && p.Base.Repo.FullName == repo &&
-		p.Base.Ref == branch && p.State == "open" && !p.Draft && strings.HasPrefix(p.Head.Ref, "mp/upkeep/") &&
+		p.Base.Ref == branch && p.State == "open" && !p.Draft &&
 		commitID.MatchString(p.Head.SHA) && commitID.MatchString(p.Base.SHA)
 }
 

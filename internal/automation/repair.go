@@ -322,33 +322,38 @@ func (r repairer) publish(ctx context.Context, p pull, files map[string][]byte, 
 		if label.Name != repairLabel {
 			continue
 		}
-		var additions []map[string]string
-		for name, data := range files {
-			additions = append(additions, map[string]string{"path": name, "contents": base64.StdEncoding.EncodeToString(data)})
-		}
-		input := map[string]any{
-			"branch":          map[string]string{"repositoryNameWithOwner": r.repo, "branchName": p.Head.Ref},
-			"expectedHeadOid": p.Head.SHA,
-			"message": map[string]string{
-				"headline": repairSubject,
-				"body":     fmt.Sprintf("Resolve %s at %s from the updated consumers instead of the failed standalone version. Regenerate go.sum for CI.", plan.Module, plan.Version),
-			},
-			"fileChanges": map[string]any{"additions": additions},
-		}
-		body := map[string]any{"query": `mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`, "variables": map[string]any{"input": input}}
-		var response struct {
-			Errors []json.RawMessage
-			Data   struct {
-				CreateCommitOnBranch struct{ Commit struct{ OID string } }
-			}
-		}
-		if err = r.request(ctx, "POST", "/graphql", body, &response); err != nil {
-			return err
-		}
-		if len(response.Errors) > 0 || !commitID.MatchString(response.Data.CreateCommitOnBranch.Commit.OID) {
-			return errors.New("repair commit not confirmed")
-		}
-		return nil
+		_, err := r.createCommit(ctx, r.repo, p.Head.Ref, p.Head.SHA, files, repairSubject, fmt.Sprintf("Resolve %s at %s from the updated consumers instead of the failed standalone version. Regenerate go.sum for CI.", plan.Module, plan.Version))
+		return err
 	}
 	return errors.New("repair reservation not confirmed")
+}
+
+func (a api) createCommit(ctx context.Context, repo, branch, expected string, files map[string][]byte, title, message string) (string, error) {
+	var additions []map[string]string
+	for name, data := range files {
+		additions = append(additions, map[string]string{"path": name, "contents": base64.StdEncoding.EncodeToString(data)})
+	}
+	input := map[string]any{
+		"branch":          map[string]string{"repositoryNameWithOwner": repo, "branchName": branch},
+		"expectedHeadOid": expected,
+		"message": map[string]string{
+			"headline": title,
+			"body":     message,
+		},
+		"fileChanges": map[string]any{"additions": additions},
+	}
+	body := map[string]any{"query": `mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`, "variables": map[string]any{"input": input}}
+	var response struct {
+		Errors []json.RawMessage
+		Data   struct {
+			CreateCommitOnBranch struct{ Commit struct{ OID string } }
+		}
+	}
+	if err := a.request(ctx, "POST", "/graphql", body, &response); err != nil {
+		return "", err
+	}
+	if len(response.Errors) > 0 || !commitID.MatchString(response.Data.CreateCommitOnBranch.Commit.OID) {
+		return "", errors.New("signed commit not confirmed")
+	}
+	return response.Data.CreateCommitOnBranch.Commit.OID, nil
 }

@@ -71,8 +71,40 @@ test "$(grep -c '^kind:' "$tmp/repair.yaml")" -eq 2
 test "$(grep -Fc 'command: ["/usr/local/bin/upkeep", "propose"]' "$tmp/repair.yaml")" -eq 2
 kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/repair.yaml"
 if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" \
-  --set propose=true,repairMode=propose >/dev/null 2>&1; then
-  echo 'accepted automated repairs with the coordinator enabled' >&2
+  --set propose=false,repairMode=propose >/dev/null 2>&1; then
+  echo 'accepted repairs without proposal permission' >&2
+  exit 1
+fi
+
+cat > "$tmp/delivery.yaml" <<'VALUES'
+enabled: true
+propose: true
+repairMode: propose
+journalClaim: journal
+enableMerges: true
+targets:
+  - repository: example/app
+    ciDriven: true
+    branch: main
+    namespace: gitops
+    source: app
+    deliveries:
+      - directory: web
+        image: registry.example.org/app
+        workflow: build.yaml
+        manifests: [deploy/app.yaml]
+        namespace: app
+        deployments: {web: app}
+        automation: releases
+        policy: web
+VALUES
+helm template demo charts/automation -n updates -f "$tmp/delivery.yaml" --set-string "image=$image" > "$tmp/delivery-out.yaml"
+grep -Fq 'resourceNames: ["web"]' "$tmp/delivery-out.yaml"
+grep -Fq 'resourceNames: ["releases"]' "$tmp/delivery-out.yaml"
+if grep -q '^kind: ClusterRole' "$tmp/delivery-out.yaml"; then exit 1; fi
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/delivery-out.yaml"
+if helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" --set enableRecovery=true >/dev/null 2>&1; then
+  echo 'accepted rollback for image delivery' >&2
   exit 1
 fi
 

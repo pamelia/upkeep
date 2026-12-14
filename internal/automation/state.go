@@ -14,21 +14,27 @@ import (
 // All installations share one journal. Persist intent before side effects so
 // a lost response never frees the queue or replays a merge on a new head.
 type journal struct {
-	Version    int
-	Active     *promotion
-	Frozen     string
-	Quarantine []string
-	LastStatus map[string]notice
+	LastVerified string
+	Version      int
+	Active       *promotion
+	Frozen       string
+	Quarantine   []string
+	LastStatus   map[string]notice
 }
 type promotion struct {
-	Target                                         Target
-	Diff                                           change
-	Number                                         int
-	Base, Head, Tree, Merged                       string
-	Recovery                                       bool
-	Started, HealthySince, LastHealthy, Recovering time.Time
-	FailingSince, LastFailure                      time.Time
-	MissingSignal                                  bool
+	// The dependency squash and the resulting deployment commit are distinct.
+	Deployed, Digest, PreviousImage, PinHead, PinTree string
+	PinPR                                             int
+	PinIntent, Repaired                               bool
+	Image                                             string
+	Target                                            Target
+	Diff                                              change
+	Number                                            int
+	Base, Head, Tree, Merged                          string
+	Recovery                                          bool
+	Started, HealthySince, LastHealthy, Recovering    time.Time
+	FailingSince, LastFailure                         time.Time
+	MissingSignal                                     bool
 }
 type config struct {
 	Targets                      []Target
@@ -96,6 +102,9 @@ func (r *runner) load() error {
 }
 
 func (r *runner) freeze(reason string) error {
+	if x := r.Active; x != nil && r.Frozen == "" {
+		r.notice(context.Background(), x.Target.Repository, x.Number, x.Head, "frozen: "+reason)
+	}
 	r.Frozen = reason
 	return errors.Join(errors.New(reason), r.save())
 }
@@ -121,6 +130,9 @@ func (a App) Reconcile(ctx context.Context, path, dir string) error {
 	for _, t := range r.Targets {
 		if !repositoryName.MatchString(t.Repository) || !objectName.MatchString(t.Branch) || !objectName.MatchString(t.Namespace) || !objectName.MatchString(t.Source) || seen[t.Repository] {
 			return fmt.Errorf("invalid or duplicate target %q", t.Repository)
+		}
+		if err := t.validateDelivery(r.EnableRecovery); err != nil {
+			return err
 		}
 		seen[t.Repository] = true
 	}
