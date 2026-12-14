@@ -22,9 +22,13 @@ if (patched === source) throw new Error('unexpected pacote source');
 fs.writeFileSync(path, patched);
 JS
 FROM ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69
+USER root
+# jq runs alongside Renovate in reporting pipelines. Use the bundled binary
+# directly so only Renovate initializes Containerbase's shared cache.
+RUN set -eu; set -- /opt/containerbase/tools/jq/*/bin/jq; \
+    test "$#" -eq 1 && test -x "$1" && ln -sf "$1" /usr/local/bin/jq
 # The pinned image also bundles tar 7 for Yarn and node-gyp. Use Renovate's
 # patched copy for both consumers. Recheck this override on base image bumps.
-USER root
 RUN set -eu; cd /usr/local/renovate/node_modules/.pnpm; \
     test -d tar@8.1.3/node_modules/tar; \
     for link in */node_modules/tar; do \
