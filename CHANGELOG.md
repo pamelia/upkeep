@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/pamelia/upkeep/compare/v1.0.1...v1.1.0) (2026-12-14)
+
+
+### Features
+
+* **automation:** verify image rollouts and signed dependency repairs ([594c234](https://github.com/pamelia/upkeep/commit/594c2340230c1408147031b783e47b42ecc12a7c))
+
 ## [1.0.1](https://github.com/pamelia/upkeep/compare/v1.0.0...v1.0.1) (2026-12-14)
 
 
