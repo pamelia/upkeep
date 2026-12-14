@@ -298,3 +298,68 @@ func TestDigestPRGate(t *testing.T) {
 		})
 	}
 }
+
+// A pull's base SHA can still be its original fork point after main advances.
+// The gate, repair proof and deployment preflight must agree on the live ref.
+func TestOriginalPullBase(t *testing.T) {
+	for _, mode := range []string{"normal", "dry repair", "live repair", "changed modules", "advanced again"} {
+		t.Run(mode, func(t *testing.T) {
+			f := ciFixture(t)
+			f.r.EnableMerges = mode != "dry repair"
+			f.r.EnableRecovery = false
+			f.tip, f.flux, f.revision = merged, merged, merged
+			p := f.pr(1)
+			if mode != "normal" {
+				p.Labels = []struct{ Name string }{{repairLabel}}
+			}
+			var files []changedFile
+			for name := range f.files {
+				files = append(files, changedFile{name, "modified"})
+			}
+			updates := 0
+			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				path := strings.TrimPrefix(req.URL.Path, "/repos/"+repo)
+				switch path {
+				case "/pulls/1":
+					return response(p)
+				case "/compare/" + merged + "..." + head:
+					return response(object{"status": "diverged", "behind_by": 2})
+				case "/pulls/1/files":
+					return response(files)
+				case "/commits/" + head, "/commits/" + revert:
+					rev, parent, subject := head, revert, repairSubject
+					if path == "/commits/"+revert {
+						rev, parent, subject = revert, base, "chore(deps): update library"
+					}
+					return response(object{"sha": rev, "parents": []object{{"sha": parent}}, "author": object{"login": f.actor}, "files": files, "commit": object{"message": subject, "verification": object{"verified": true}}})
+				case "/pulls/1/update-branch":
+					var body map[string]string
+					if req.Method != "PUT" || req.Header.Get("Authorization") != "Bearer write" || json.NewDecoder(req.Body).Decode(&body) != nil || body["expected_head_sha"] != head {
+						t.Fatal("unsafe refresh")
+					}
+					updates++
+					return response(object{})
+				case "/git/ref/heads/main":
+					if mode == "advanced again" && req.Header.Get("Authorization") == "Bearer write" {
+						return response(object{"object": object{"sha": restored}})
+					}
+				}
+				if strings.HasPrefix(path, "/contents/") && mode == "changed modules" && req.URL.Query().Get("ref") == merged {
+					return content("changed upstream")
+				}
+				return f.RoundTrip(req)
+			})
+			f.r.app.client = &http.Client{Transport: transport}
+			if err := f.tick(); err != nil {
+				t.Fatal(err)
+			}
+			if (updates == 1) != (mode == "live repair") || f.merges != 0 || f.r.Active != nil {
+				t.Fatal("unexpected writes", updates, f.merges)
+			}
+			status := f.r.LastStatus[repo+"#1"].Status
+			if mode == "dry repair" && (status != "dry run: refresh repair and rerun CI" || f.writeTokens != 0) || mode == "normal" && status != "rebase required" {
+				t.Fatal(status)
+			}
+		})
+	}
+}
