@@ -4,15 +4,27 @@
 {{- if and .Values.enableRecovery (not .Values.enableMerges) }}{{ fail "recovery requires merge permission" }}{{ end }}
 {{- $sources := dict }}
 {{- $repos := dict }}
+{{- $workloads := dict }}
+{{- $apis := list }}
+{{- $legacy := false }}
 {{- range .Values.targets }}
 {{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
-{{- if and $.Values.enableMerges (not .probes) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
-{{- $_ := set $sources .namespace true }}
+{{- if and $.Values.enableMerges (not .probes) (not .deliveries) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
+{{- if and .deliveries (or .probes (not .ciDriven) $.Values.enableRecovery) }}{{ fail "deliveries require CI-driven mode without probes or recovery" }}{{ end }}
+{{- if not .deliveries }}{{- $legacy = true }}{{- end }}
+{{- $ns := .namespace }}
+{{- if not (hasKey $sources $ns) }}{{- $_ := set $sources $ns (list) }}{{- end }}
+{{- range .deliveries }}
+{{- if or (not .namespace) (not .deployments) }}{{ fail "delivery requires named workloads" }}{{ end }}
+{{- $_ := set $workloads .namespace (concat (get $workloads .namespace | default (list)) (keys .deployments)) }}
+{{- if .apiService }}{{- $apis = append $apis .apiService }}{{- end }}
+{{- if .automation }}{{- $_ := set $sources $ns (append (get $sources $ns) .automation) }}{{- end }}
+{{- end }}
 {{- $_ := set $repos .repository true }}
 {{- end }}
 {{- if and .Values.proposalsOnly (or .Values.enableMerges .Values.enableRecovery) }}{{ fail "proposal-only mode forbids merges and recovery" }}{{ end }}
 {{- if not (has .Values.repairMode (list "off" "preview" "propose")) }}{{ fail "invalid repair mode" }}{{ end }}
-{{- if and (ne .Values.repairMode "off") (not (and .Values.propose .Values.proposalsOnly)) }}{{ fail "repairs require proposal-only mode with proposals enabled" }}{{ end }}
+{{- if and (ne .Values.repairMode "off") (not .Values.propose) }}{{ fail "repairs require proposals enabled" }}{{ end }}
 {{- if not .Values.proposalsOnly }}
 {{- $id := printf "%s-%s" .Release.Namespace .Release.Name }}
 apiVersion: v1
@@ -30,14 +42,23 @@ metadata:
   name: {{ .Release.Name }}-coordinator
   namespace: {{ .Release.Namespace }}
 automountServiceAccountToken: false
+{{- if or $legacy $apis }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: {{ $id }}-observer}
 rules:
+  {{- if $legacy }}
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get"]
+  {{- end }}
+  {{- if $apis }}
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    resourceNames: {{ $apis | uniq | sortAlpha | toJson }}
+    verbs: ["get"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -45,7 +66,29 @@ metadata: {name: {{ $id }}-observer}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $id }}-observer}
 subjects:
   - {kind: ServiceAccount, name: {{ .Release.Name }}-coordinator, namespace: {{ .Release.Namespace }}}
-{{- range $ns, $_ := $sources }}
+{{- end }}
+{{- range $ns, $names := $workloads }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $id }}-workloads, namespace: {{ $ns | quote }}}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: {{ $names | uniq | sortAlpha | toJson }}
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $id }}-workloads, namespace: {{ $ns | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $id }}-workloads}
+subjects:
+  - {kind: ServiceAccount, name: {{ $.Release.Name }}-coordinator, namespace: {{ $.Release.Namespace }}}
+{{- end }}
+{{- range $ns, $writers := $sources }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -54,6 +97,12 @@ rules:
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]
     verbs: ["list"]
+  {{- if $writers }}
+  - apiGroups: ["image.toolkit.fluxcd.io"]
+    resources: ["imageupdateautomations"]
+    resourceNames: {{ $writers | uniq | sortAlpha | toJson }}
+    verbs: ["get"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -90,7 +139,7 @@ spec:
       activeDeadlineSeconds: 120
       template:
         metadata:
-          labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: upkeep-automation}
+          labels: {app.kubernetes.io/component: coordinator, app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: upkeep-automation}
         spec:
           restartPolicy: Never
           serviceAccountName: {{ .Release.Name }}-coordinator

@@ -91,7 +91,7 @@ Deployments across namespaces. The coordinator has no Kubernetes write access.
    because the stable Go download feed omits release dates. Module updates
    still require timestamps. Renovate does not post commit statuses.
    GitHub Actions owns the required gate.
-3. Rehearse enableMerges, then enableRecovery there. Confirm deployment
+3. Rehearse enableMerges. Test recovery separately for targets that support it. Confirm deployment
    health and the failure path, including a failed recovery gate and a
    process restart after a merge. Require operator approval before applying
    any write setting to production. Changing a CronJob only affects new jobs.
@@ -132,7 +132,7 @@ image promotion in charge of application releases. Renovate automerge is off.
 
 The coordinator checks the first 100 open PRs on the selected base every
 minute while idle. Only an App-owned same-repository branch under mp/upkeep/
-with a single verified bot commit, current base, clean merge state and one
+with a verified bot proposal, current base, clean merge state and one
 successful upgrade-gate from GitHub Actions on the same head may advance.
 It reads the file list from that immutable commit and inspects complete blobs.
 A failed, missing, skipped, pending, stale or ambiguous check blocks the PR.
@@ -169,6 +169,73 @@ from confirming a new rollout. Use a project-owned deployment check that
 reports what is actually serving. If that evidence is unavailable, promotion
 stays blocked. A gap over three minutes restarts observation. Concurrent
 changes stop the queue.
+
+## Verify an image built after merge
+
+For applications with a separate delivery commit, replace the target's
+HTTPS probes with delivery settings. These connect a directory to its
+publisher and running workloads. Package discovery still uses the repository.
+The coordinator only considers npm and Go proposals in the mapped directories.
+
+```yaml
+targets:
+  - repository: example/service
+    branch: main
+    namespace: gitops
+    source: service
+    ciDriven: true
+    deliveries:
+      - directory: web
+        workflow: build.yaml
+        image: ghcr.io/example/service/web
+        manifests: [deploy/web.yaml]
+        namespace: apps
+        deployments: {web: app}
+        automation: service-images
+        policy: web
+```
+
+The trusted push workflow must publish one image for the merged SHA. Upload
+one artifact named `upkeep-image-<64 lowercase hex characters>` in that run.
+Use the pushed OCI digest without the sha256 prefix. For instance, after a
+build-push step with id `image`, add these steps to the publisher.
+
+```yaml
+- id: receipt
+  env:
+    DIGEST: ${{ steps.image.outputs.digest }}
+  run: |
+    [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+    echo "name=upkeep-image-${DIGEST#sha256:}" >> "$GITHUB_OUTPUT"
+    printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digest.txt"
+- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+  with:
+    name: ${{ steps.receipt.outputs.name }}
+    path: ${{ runner.temp }}/digest.txt
+    if-no-files-found: error
+```
+
+With automation and policy configured, Flux must write one child commit
+changing only the listed image tags to `<timestamp>-<seven character SHA>`.
+The ImageUpdateAutomation must report that commit and policy. Omit both
+fields for a single digest-pinned manifest. Upkeep opens a signed digest PR
+under `mp/upkeep-deploy/` and waits for its own upgrade-gate before squash
+merging. Both modes require the image on its own YAML line.
+
+Deployment keys map to container names. Pods must carry the label
+`app=<deployment name>`. Give the application a readiness probe. Every
+replica must be ready and report the published image ID as `repository@sha256:…`.
+An optional `apiService` must also report Available. The chart grants pod
+listing in those namespaces and read access to named workloads and controllers.
+The hour allowed for publication and promotion is separate from the 30-minute
+health window. A failed build, rejected digest gate or unexpected writeback
+freezes the queue. Automatic recovery is incompatible with image delivery.
+
+Start with enableMerges disabled. Use `onlyPR` on a target to restrict
+processing to one PR and `observeOnly: true` to skip another target in
+write mode. Wait for verified before changing an active target. Repositories
+take turns after a successful rollout. Within each, repairs take priority,
+followed by the oldest eligible PR.
 
 ## Status notifications
 
@@ -239,7 +306,7 @@ and stop any already-running proposal jobs.
 
 ## Repair a failed Go update
 
-While in PR-only mode, choose one of the following settings.
+When proposals are enabled, choose one of the following settings.
 
 | repairMode | Effect |
 | --- | --- |
@@ -267,8 +334,11 @@ Only an increase over the base version qualifies. Project tests run in CI.
 The `upkeep-repair` label reserves one attempt and tells Renovate to leave
 the branch alone. The commit specifies the expected head SHA. If that commit
 fails, inspect the branch and label before retrying manually. A failed
-second gate produces `exhausted`. The repaired PR requires human review even
-if it passes. No repair command merges, closes a PR or changes project code.
+second gate produces `exhausted`. The coordinator can accept a signed repair with
+the expected subject on a verified proposal changing only go.mod and go.sum.
+If the base moved without changing those files, it can request one branch
+update in merge mode. It checks both parents and file contents after refresh
+and requires a fresh successful gate. Other histories require manual review. No repair command merges, closes a PR or changes project code.
 
 For custom runners, set `UPKEEP_REPAIR` on both init and proposal containers.
 The init step writes its bot identity beside the token. Run `upkeep propose`

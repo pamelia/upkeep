@@ -17,12 +17,15 @@ import (
 // Targets identify repositories, Flux sources and independent health probes.
 // Individual workload names come from the diff and Flux's resource inventory.
 type Target struct {
-	Repository string  `json:"repository"`
-	Branch     string  `json:"branch"`
-	Namespace  string  `json:"namespace"`
-	Source     string  `json:"source"`
-	Probes     []Probe `json:"probes"`
-	CIDriven   bool    `json:"ciDriven,omitempty"`
+	Deliveries  []Delivery `json:"deliveries,omitempty"`
+	OnlyPR      int        `json:"onlyPR,omitempty"`
+	ObserveOnly bool       `json:"observeOnly,omitempty"`
+	Repository  string     `json:"repository"`
+	Branch      string     `json:"branch"`
+	Namespace   string     `json:"namespace"`
+	Source      string     `json:"source"`
+	Probes      []Probe    `json:"probes"`
+	CIDriven    bool       `json:"ciDriven,omitempty"`
 }
 
 type Probe struct {
@@ -55,7 +58,10 @@ type deployment struct {
 		Replicas int
 		Template struct {
 			Spec struct {
-				Containers []struct{ Name, Image string }
+				Containers []struct {
+					Name, Image    string
+					ReadinessProbe *struct{}
+				}
 			}
 		}
 	}

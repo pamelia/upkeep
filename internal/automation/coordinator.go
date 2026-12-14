@@ -50,13 +50,22 @@ func (r *runner) tick(ctx context.Context) error {
 		if !slices.ContainsFunc(r.Targets, func(t Target) bool { return reflect.DeepEqual(t, x.Target) }) {
 			return r.freeze("active target changed")
 		}
+		if r.now.Sub(x.Started) > 3*time.Hour {
+			return r.freeze("observation deadline exceeded")
+		}
 		client, err := r.app.installation(ctx, x.Target.Repository, r.EnableMerges && r.EnableRecovery)
 		if err != nil {
 			return err
 		}
 		return r.observe(ctx, client, x)
 	}
-	for _, t := range r.Targets {
+	// Rotate after each completed rollout so a busy repository cannot starve the next.
+	first := slices.IndexFunc(r.Targets, func(t Target) bool { return t.Repository == r.LastVerified }) + 1
+	for i := range r.Targets {
+		t := r.Targets[(first+i)%len(r.Targets)]
+		if r.EnableMerges && t.ObserveOnly {
+			continue
+		}
 		a, err := r.app.installation(ctx, t.Repository, false)
 		if err != nil {
 			return err
@@ -65,7 +74,19 @@ func (r *runner) tick(ctx context.Context) error {
 		if err = a.request(ctx, "GET", "/repos/"+t.Repository+"/pulls?state=open&per_page=100&base="+t.Branch, nil, &pulls); err != nil {
 			return err
 		}
+		slices.SortFunc(pulls, func(a, b pull) int {
+			if a.repaired() != b.repaired() {
+				if a.repaired() {
+					return -1
+				}
+				return 1
+			}
+			return a.Number - b.Number
+		})
 		for _, item := range pulls {
+			if t.OnlyPR > 0 && item.Number != t.OnlyPR {
+				continue
+			}
 			if !item.trusted(t.Repository, t.Branch, r.app.slug+"[bot]") {
 				continue
 			}
@@ -80,21 +101,24 @@ func (r *runner) tick(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if status != "passed" {
+			stale := status == "rebase required" && p.repaired()
+			if status != "passed" && !stale {
 				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, status)
+				// Keep the repair base stable while its refreshed head is being checked.
+				if p.repaired() && r.EnableMerges && (status == "pending" || status == "missing or ambiguous gate" || status == "merge blocked") {
+					break
+				}
 				continue
 			}
-			// A bot-authored PR can still be edited by another contributor.
-			var signed signedCommit
-			if err := a.request(ctx, "GET", "/repos/"+t.Repository+"/commits/"+p.Head.SHA, nil, &signed); err != nil {
+			files, err := a.lineage(ctx, t, p, stale)
+			if err != nil {
 				return err
 			}
-			if !signed.trusted(p) {
+			if len(files) == 0 {
 				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "manual review: unverified head")
 				continue
 			}
-
-			d, ok, err := a.diff(ctx, t, p, signed.Files)
+			d, ok, err := a.diff(ctx, t, p, files)
 			if err != nil {
 				return err
 			}
@@ -102,8 +126,16 @@ func (r *runner) tick(ctx context.Context) error {
 				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "manual review")
 				continue
 			}
-			if err = r.verify(ctx, t, p.Base.SHA, d, d.Before); err != nil {
+			prev, err := r.preflight(ctx, a, t, p.Base.SHA, d)
+			if err != nil {
 				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "preflight blocked")
+				continue
+			}
+			if stale {
+				if r.EnableMerges {
+					return r.refresh(ctx, t, p)
+				}
+				r.notice(ctx, t.Repository, p.Number, p.Head.SHA, "dry run: refresh repair and rerun CI")
 				continue
 			}
 			if !r.EnableMerges {
@@ -118,14 +150,14 @@ func (r *runner) tick(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return r.promote(ctx, write, &promotion{Target: t, Diff: d, Number: p.Number, Head: p.Head.SHA, Base: p.Base.SHA, Tree: head.Tree.SHA, Started: r.now})
+			return r.promote(ctx, write, &promotion{PreviousImage: prev, Repaired: p.repaired(), Target: t, Diff: d, Number: p.Number, Head: p.Head.SHA, Base: p.Base.SHA, Tree: head.Tree.SHA, Started: r.now})
 		}
 	}
 	return nil
 }
 
 func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
-	if !r.EnableMerges || x.Recovery && !r.EnableRecovery {
+	if !r.EnableMerges || x.Target.ObserveOnly || x.Target.OnlyPR > 0 && x.Target.OnlyPR != x.Number || x.Recovery && !r.EnableRecovery {
 		return errors.New("writes disabled")
 	}
 	t := x.Target
@@ -133,7 +165,7 @@ func (r *runner) promote(ctx context.Context, a api, x *promotion) error {
 	if err != nil {
 		return err
 	}
-	if !p.trusted(t.Repository, t.Branch, r.app.slug+"[bot]") || p.Base.SHA != x.Base || p.Head.SHA != x.Head || p.Changed != x.Diff.count() {
+	if !p.trusted(t.Repository, t.Branch, r.app.slug+"[bot]") || p.repaired() != x.Repaired || p.Base.SHA != x.Base || p.Head.SHA != x.Head || p.Changed != x.Diff.count() {
 		return errors.New("pull request changed")
 	}
 	status, err := a.gate(ctx, t.Repository, p)
@@ -192,16 +224,25 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 	if err != nil {
 		return err
 	}
-	if tip != x.Merged {
+	delivery, tracked := t.delivery(x.Diff)
+	if !tracked && tip != x.Merged {
 		return r.freeze("branch advanced during verification")
-	}
-	if r.now.Sub(x.Started) > 3*time.Hour {
-		return r.freeze("observation deadline exceeded")
 	}
 	if !x.Recovering.IsZero() {
 		return r.recover(ctx, a, x)
 	}
-	if err = r.verify(ctx, t, x.Merged, x.Diff, x.Diff.After); err == nil {
+	if tracked {
+		if x.Deployed == "" {
+			return r.advance(ctx, a, x, delivery, tip)
+		}
+		if tip != x.Deployed {
+			return r.freeze("branch advanced after image promotion")
+		}
+		err = r.workloads(ctx, t, delivery, tip, x.Image, x.Digest)
+	} else {
+		err = r.verify(ctx, t, x.Merged, x.Diff, x.Diff.After)
+	}
+	if err == nil {
 		if x.HealthySince.IsZero() || r.now.Sub(x.LastHealthy) > 3*time.Minute {
 			x.HealthySince = r.now
 		}
@@ -212,6 +253,7 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 			if x.Recovery {
 				return r.freeze("recovery verified, review before resuming")
 			}
+			r.LastVerified = t.Repository
 			r.Active = nil
 			return nil
 		}
@@ -247,9 +289,12 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 }
 
 type signedCommit struct {
-	SHA     string
-	Author  struct{ Login string }
-	Commit  struct{ Verification struct{ Verified bool } }
+	SHA    string
+	Author struct{ Login string }
+	Commit struct {
+		Message      string
+		Verification struct{ Verified bool }
+	}
 	Parents []struct{ SHA string }
 	Files   []changedFile
 }

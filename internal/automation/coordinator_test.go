@@ -72,7 +72,7 @@ func setup(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, tip: base, flux: base, image: oldImage, actor: "demo[bot]", conclusion: "success", checkSHA: head, appID: 15368, status: 200}
 	client := &http.Client{Transport: f}
-	f.r = runner{now: time.Unix(100000, 0).UTC(), dir: t.TempDir(), app: App{api{client, "https://github.test", "jwt"}, "demo"}, verifier: verifier{api{client, "https://kube.test", "cluster"}, client}, config: config{Targets: []Target{{repo, "main", "gitops", "source", []Probe{{"https://probe.test/health", 200}}, false}}}}
+	f.r = runner{now: time.Unix(100000, 0).UTC(), dir: t.TempDir(), app: App{api{client, "https://github.test", "jwt"}, "demo"}, verifier: verifier{api{client, "https://kube.test", "cluster"}, client}, config: config{Targets: []Target{{Repository: repo, Branch: "main", Namespace: "gitops", Source: "source", Probes: []Probe{{"https://probe.test/health", 200}}}}}}
 	if err := f.r.load(); err != nil {
 		t.Fatal(err)
 	}
