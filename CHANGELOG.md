@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/pamelia/upkeep/compare/v1.0.0...v1.0.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **automation:** prevent jq from racing Renovate during startup ([7b46c37](https://github.com/pamelia/upkeep/commit/7b46c373013fb835c1d47b9efd2132be96ef9e89))
+
 ## 1.0.0 (2026-12-13)
 
 
