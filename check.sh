@@ -26,7 +26,10 @@ mkdir -m 755 "$tmp/auth"
 printf 'dummy' > "$tmp/auth/token"
 docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
   --security-opt no-new-privileges -v "$tmp/auth:/run/upkeep:ro" \
-  -e UPKEEP_REPOSITORY=example/service --entrypoint bash upkeep:check -ec '
+  -e HOME=/tmp -e UPKEEP_REPOSITORY=example/service --entrypoint bash upkeep:check -ec '
+  # A cold jq must not create cache state or emit startup logs into JSON.
+  test "$(echo 42 | jq -c .)" = 42
+  test ! -e /tmp/containerbase
   renovate-config-validator --strict /opt/upkeep/propose.js
   node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==\"full\"||c.allowScripts||c.requireConfig!==\"ignored\")process.exit(1)"
   UPKEEP_PROPOSE=true node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==null||c.repositories[0]!==\"example/service\")process.exit(1)"'
