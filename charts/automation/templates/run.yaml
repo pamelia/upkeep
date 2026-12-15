@@ -1,0 +1,115 @@
+{{- if and .Values.enabled .Values.continuous }}
+{{- if .Values.proposalsOnly }}{{ fail "continuous mode requires the coordinator" }}{{ end }}
+{{- if not (regexMatch "^([0-9]|[1-5][0-9]) [*] [*] [*] [*]$" .Values.proposalSchedule) }}{{ fail "continuous mode requires an hourly proposal minute" }}{{ end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Flux prunes the old CronJobs during the cutover. Recreate prevents
+    # overlapping schedulers on subsequent image and config updates.
+    upkeep.io/mode: continuous
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: coordinator, upkeep.io/mode: continuous}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: coordinator, app.kubernetes.io/name: upkeep-automation, upkeep.io/mode: continuous}
+      annotations:
+        checksum/settings: {{ .Values.targets | toJson | sha256sum | quote }}
+        upkeep.io/merges: {{ .Values.enableMerges | quote }}
+        upkeep.io/recovery: {{ .Values.enableRecovery | quote }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-coordinator
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets: {{ .Values.imagePullSecrets | toJson }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12021
+        runAsGroup: 12021
+        fsGroup: 12021
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: coordinator
+          image: {{ .Values.image | quote }}
+          args: ["run"]
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/upkeep", "ready"]
+            periodSeconds: 15
+            timeoutSeconds: 5
+          env:
+            - &write {name: UPKEEP_PROPOSE, value: {{ .Values.propose | quote }}}
+            - &repair {name: UPKEEP_REPAIR, value: {{ .Values.repairMode | quote }}}
+            - {name: UPKEEP_SCAN_MINUTE, value: {{ first (splitList " " .Values.proposalSchedule) | quote }}}
+            {{- with .Values.notificationSecret }}
+            - name: UPKEEP_NOTIFY_URL
+              valueFrom:
+                secretKeyRef: {name: {{ . | quote }}, key: url}
+            {{- end }}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext: &restricted
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: key, mountPath: /run/app, readOnly: true}
+            - {name: settings, mountPath: /settings, readOnly: true}
+            - {name: journal, mountPath: /state}
+            - {name: api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            {{- range $index, $target := .Values.targets }}
+            - {name: auth-{{ $index }}, mountPath: /dispatch/{{ $index }}}
+            {{- end }}
+        {{- range $index, $target := .Values.targets }}
+        - name: propose-{{ $index }}
+          image: {{ $.Values.image | quote }}
+          args: ["worker"]
+          env:
+            - *write
+            - *repair
+            - {name: UPKEEP_CONTINUOUS, value: "true"}
+            - {name: UPKEEP_SOURCE, value: {{ $target.source | quote }}}
+            - {name: UPKEEP_REPOSITORY, value: {{ $target.repository | quote }}}
+            - {name: RENOVATE_CONFIG_FILE, value: /opt/upkeep/propose.js}
+            - {name: HOME, value: /tmp}
+            - {name: GOPROXY, value: "https://proxy.golang.org"}
+          resources:
+            requests: {cpu: 100m, memory: 1Gi}
+            limits: {cpu: "1", memory: 2Gi}
+          securityContext: *restricted
+          volumeMounts:
+            - {name: auth-{{ $index }}, mountPath: /run/upkeep, readOnly: true}
+            - {name: scratch-{{ $index }}, mountPath: /tmp}
+            - {name: journal, mountPath: /decisions, subPath: dependencies/{{ $target.repository | sha256sum }}}
+        {{- end }}
+      volumes:
+        - name: key
+          secret: {secretName: {{ .Values.appSecret | quote }}, defaultMode: 288}
+        - name: settings
+          configMap: {name: {{ .Release.Name }}-settings}
+        - name: journal
+          persistentVolumeClaim:
+            claimName: {{ required "provide an existing journalClaim" .Values.journalClaim | quote }}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        - name: api
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+        {{- range $index, $target := .Values.targets }}
+        - name: auth-{{ $index }}
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: scratch-{{ $index }}
+          emptyDir: {sizeLimit: 2Gi}
+        {{- end }}
+{{- end }}

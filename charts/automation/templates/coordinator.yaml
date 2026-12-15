@@ -120,6 +120,7 @@ spec:
     matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/name: upkeep-automation}
   policyTypes: [Ingress]
   ingress: []
+{{- if not .Values.continuous }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -181,5 +182,6 @@ spec:
             - name: journal
               persistentVolumeClaim:
                 claimName: {{ required "provide an existing journalClaim" .Values.journalClaim | quote }}
+{{- end }}
 {{- end }}
 {{- end }}

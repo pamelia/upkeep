@@ -1,4 +1,4 @@
-{{- if .Values.enabled }}
+{{- if and .Values.enabled (not .Values.continuous) }}
 {{- range $index, $target := .Values.targets }}
 ---
 apiVersion: batch/v1

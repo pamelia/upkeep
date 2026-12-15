@@ -68,7 +68,24 @@ func extract(r io.Reader, revision string) (inventory, error) {
 }
 
 func run(args []string) error {
+	if len(args) == 1 {
+		switch args[0] {
+		case "scan":
+			args = []string{"scan", "/work"}
+		case "reconcile":
+			args = []string{"reconcile", settings, "/state"}
+		case "--help", "-h", "help":
+			fmt.Println(`upkeep run         continuous scheduler with isolated workers
+upkeep scan [DIR]  discover dependencies in a prepared source (default /work)
+upkeep repair      inspect failed proposals using inventory on stdin
+upkeep reconcile [CONFIG STATE_DIR]  check one promotion tick (defaults /settings/config.json /state)
+Other commands include preview, propose, prepare, fetch, lookup`)
+			return nil
+		}
+	}
 	switch {
+	case len(args) == 1 && (args[0] == "run" || args[0] == "worker" || args[0] == "ready"):
+		return service(args[0])
 	case len(args) == 1 && args[0] == "propose":
 		return propose()
 	case len(args) == 1 && args[0] == "repair":
@@ -105,7 +122,7 @@ func run(args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	default:
-		return errors.New("usage: upkeep propose | repair | preview | REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
+		return errors.New("usage: upkeep run | propose | repair | preview | REVISION | lookup DIR REVISION | fetch NAMESPACE NAME DIR | scan DIR | prepare REPO TOKEN_FILE | reconcile CONFIG STATE_DIR")
 	}
 }
 

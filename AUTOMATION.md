@@ -6,6 +6,73 @@ App and the repository trust boundary. Keep the signing key out of the
 discovery jobs. Use one coordinator and one persistent journal across all
 repositories sharing a production environment.
 
+## Continuous operation
+
+Set `continuous: true` in the automation chart and choose an hourly
+`proposalSchedule` such as `"17 * * * *"` (UTC). Keep `proposalsOnly: false`.
+This replaces the automation CronJobs with a single-replica Recreate Deployment.
+The existing proposal, repair, merge and recovery flags still apply. The
+discovery chart is independent.
+
+```sh
+upkeep run         # Scheduler in the coordinator container
+upkeep scan        # One discovery pass over /work/source and /work/revision
+upkeep repair      # One repair pass, reading filtered inventory on stdin
+upkeep reconcile   # One promotion tick using /settings/config.json and /state
+```
+
+These commands use different mounts. Run discovery without the App key.
+Run repair with the repository token, bot identity and proposal environment
+described below. Reconcile needs the signing key, projected read-only cluster
+access and the existing promotion journal. Explicit scan directory and
+reconcile config and state arguments remain supported.
+
+The scheduler checks promotions every two minutes. It refreshes a separate
+installation token for each worker on the hour at the selected minute. Each
+worker container watches its own read-only memory volume for a new timestamp,
+reserves that slot on disk before starting and has twenty minutes to finish.
+A restart skips a claimed slot, even if a scan was interrupted. The next
+hour retries normally. The scheduler only starts scans within five minutes
+of their due time. Changing the schedule requires a rollout.
+
+The pod shares a network namespace. The coordinator alone mounts the signing
+key, projected Kubernetes credentials and journal root. Each worker mounts
+a separate scratch space and one PVC subdirectory derived from the SHA-256 of
+the repository name. Budget 1 GiB of requested memory per repository. Use
+only trusted images and restrict egress. Never mount the journal root or
+the key in a proposal container. The optional operator hooks
+`UPKEEP_PROPOSAL_HOOK` and `UPKEEP_RECONCILE_HOOK` run trusted Bash scripts in
+place of the default commands. A reconcile hook receives the original
+arguments. Keep scripts outside managed repositories and pin their contents.
+
+Each worker stores rebuildable decisions in `/decisions/upkeep.db` using
+the image's built-in Node SQLite library. The deployment journal remains
+`/state/state.json` with its original lock and recovery rules. A missing
+decision cache can repeat a lookup or notice but cannot authorize a merge.
+The decision key includes the manifest path, package and target version.
+Changed input fingerprints invalidate blockers. Unchanged blockers expire
+after 24 hours and inactive records are removed after 30 days. Transitions
+are available in `/tmp/decisions.jsonl` for the duration of a scan and until
+the next one starts. Treat this file as untrusted dependency metadata.
+
+The pinned Renovate build invokes two checksum-guarded hooks during continuous
+operation. After lookup the planner examines npm lockfile peer constraints
+and groups eligible direct consumers with their dependency. It also checks
+up to three Python 3 minor candidates for slim-bookworm images with adjacent,
+fully hashed wheel-only requirements on Linux x86-64. Other packaging formats
+still rely on CI. Before pushing, artifact errors stop the branch. Standalone
+npm lockfiles with a packages map receive an offline strict `npm ci --dry-run`
+with lifecycle scripts disabled. This validation accepts public npm registry
+artifacts only. It does not install dependencies or execute application tests.
+Stale branch pruning is disabled in this mode so deferral preserves open PRs.
+Review previously opened failures and superseded branches separately.
+
+To migrate, drain the previous jobs outside the scan window and retain the
+same PVC, targets and identity. Confirm a successful coordinator tick and
+a full scheduled scan for each repository. To revert, stop the Deployment
+before restoring the previous CronJobs on the same journal. Never initialize
+a replacement journal in merge mode.
+
 ## Register locally
 
 The helper supports a personal GitHub account. Build it on a trusted machine.

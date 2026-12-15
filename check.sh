@@ -123,11 +123,44 @@ docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
 
 # Use an isolated registry, HTTP Git transport and GitHub API with no egress.
 printf 'ghs_localfixture' > "$tmp/auth/token"
-for fixture in dry-run npm go; do
+for fixture in dry-run npm go blocked; do
   propose=true
   if [[ "$fixture" == dry-run ]]; then propose=false; fi
-  docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
+  docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --tmpfs /decisions:rw,mode=1777 --cap-drop ALL \
     --security-opt no-new-privileges -v "$tmp/auth:/run/upkeep:ro" \
     -v "$PWD/test/proposal.cjs:/test.cjs:ro" -e HOME=/tmp -e FIXTURE="$fixture" -e UPKEEP_PROPOSE="$propose" \
     -e UPKEEP_REPOSITORY=example/service --entrypoint node upkeep:check /test.cjs
 done
+
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
+  --security-opt no-new-privileges -v "$PWD/test/decisions.cjs:/test.cjs:ro" \
+  --entrypoint node upkeep:check /test.cjs
+helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" \
+  --set continuous=true > "$tmp/run.yaml"
+test "$(grep -c '^kind: Deployment$' "$tmp/run.yaml")" -eq 1
+if grep -q '^kind: CronJob$' "$tmp/run.yaml"; then exit 1; fi
+test "$(grep -Fc 'args: ["worker"]' "$tmp/run.yaml")" -eq 2
+test "$(grep -Fc 'mountPath: /run/app' "$tmp/run.yaml")" -eq 1
+test "$(grep -Fc 'mountPath: /var/run/secrets/kubernetes.io/serviceaccount' "$tmp/run.yaml")" -eq 1
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/run.yaml"
+
+# Simulate a worker restart in the same slot. The scheduler publishes
+# timestamps atomically as decimal bytes without a trailing newline.
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
+  --tmpfs /run/upkeep:rw,mode=1777 --tmpfs /decisions:rw,mode=1777 \
+  --cap-drop ALL --security-opt no-new-privileges -e UPKEEP_PROPOSAL_HOOK=/tmp/hook \
+  --entrypoint bash upkeep:check -ec '
+  if upkeep ready 2>/dev/null; then exit 1; fi
+  printf %s "$(date +%s)" > /tmp/reconciled
+  upkeep ready
+  echo "echo scan >> /tmp/result" > /tmp/hook
+  printf %s "$(date +%s)" > /run/upkeep/slot
+  for n in 1 2; do
+    upkeep worker &
+    pid=$!
+    sleep 2
+    kill -TERM "$pid"
+    wait "$pid"
+  done
+  test "$(cat /tmp/result)" = scan
+  echo "Restart did not repeat the scan"'
