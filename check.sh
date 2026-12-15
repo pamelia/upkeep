@@ -123,7 +123,7 @@ docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
 
 # Use an isolated registry, HTTP Git transport and GitHub API with no egress.
 printf 'ghs_localfixture' > "$tmp/auth/token"
-for fixture in dry-run npm go blocked; do
+for fixture in dry-run npm go blocked refresh; do
   propose=true
   if [[ "$fixture" == dry-run ]]; then propose=false; fi
   docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --tmpfs /decisions:rw,mode=1777 --cap-drop ALL \
@@ -135,6 +135,21 @@ done
 docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
   --security-opt no-new-privileges -v "$PWD/test/decisions.cjs:/test.cjs:ro" \
   --entrypoint node upkeep:check /test.cjs
+docker run --rm --read-only --network none --cap-drop ALL \
+  --security-opt no-new-privileges -v "$PWD/test/queue.cjs:/test.cjs:ro" \
+  --entrypoint node upkeep:check /test.cjs
+for flags in 'queueMode=apply' 'continuous=true,queueMode=bad' 'continuous=true,queueMode=apply,propose=false' \
+  'continuous=true,queueMode=apply,targets[0].observeOnly=true'; do
+  if helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" --set "$flags" >/dev/null 2>&1; then
+    echo "accepted unsafe queue configuration $flags" >&2
+    exit 1
+  fi
+done
+helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" \
+  --set continuous=true,queueMode=apply,independentQueues=true > "$tmp/queues.yaml"
+grep -q '"independentQueues":true' "$tmp/queues.yaml"
+grep -q 'name: UPKEEP_QUEUE, value: "apply"' "$tmp/queues.yaml"
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/queues.yaml"
 helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" \
   --set continuous=true > "$tmp/run.yaml"
 test "$(grep -c '^kind: Deployment$' "$tmp/run.yaml")" -eq 1
@@ -164,3 +179,21 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
   done
   test "$(cat /tmp/result)" = scan
   echo "Restart did not repeat the scan"'
+
+# A token refresh between scan slots only wakes queue maintenance.
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
+  --tmpfs /run/upkeep:rw,mode=1777 --tmpfs /decisions:rw,mode=1777 \
+  --cap-drop ALL --security-opt no-new-privileges -e UPKEEP_PROPOSAL_HOOK=/tmp/scan \
+  -e UPKEEP_QUEUE=preview -e UPKEEP_QUEUE_HOOK=/tmp/maintain \
+  --entrypoint bash upkeep:check -ec '
+  echo "echo scan >> /tmp/result" > /tmp/scan
+  echo "echo queue >> /tmp/result" > /tmp/maintain
+  echo example > /run/upkeep/token
+  upkeep worker &
+  pid=$!
+  sleep 2
+  kill -TERM "$pid"
+  wait "$pid"
+  test "$(head -1 /tmp/result)" = queue
+  if grep -q scan /tmp/result; then exit 1; fi
+  echo "Maintenance ran between scan slots"'

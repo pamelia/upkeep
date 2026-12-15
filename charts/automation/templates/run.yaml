@@ -20,6 +20,7 @@ spec:
       labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: coordinator, app.kubernetes.io/name: upkeep-automation, upkeep.io/mode: continuous}
       annotations:
         checksum/settings: {{ .Values.targets | toJson | sha256sum | quote }}
+        upkeep.io/independent: {{ .Values.independentQueues | quote }}
         upkeep.io/merges: {{ .Values.enableMerges | quote }}
         upkeep.io/recovery: {{ .Values.enableRecovery | quote }}
     spec:
@@ -43,6 +44,7 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 5
           env:
+            - &queue {name: UPKEEP_QUEUE, value: {{ .Values.queueMode | quote }}}
             - &write {name: UPKEEP_PROPOSE, value: {{ .Values.propose | quote }}}
             - &repair {name: UPKEEP_REPAIR, value: {{ .Values.repairMode | quote }}}
             - {name: UPKEEP_SCAN_MINUTE, value: {{ first (splitList " " .Values.proposalSchedule) | quote }}}
@@ -72,6 +74,8 @@ spec:
           image: {{ $.Values.image | quote }}
           args: ["worker"]
           env:
+            - *queue
+            - {name: UPKEEP_BRANCH, value: {{ $target.branch | quote }}}
             - *write
             - *repair
             - {name: UPKEEP_CONTINUOUS, value: "true"}

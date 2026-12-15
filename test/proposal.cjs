@@ -15,6 +15,7 @@ process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
 const go = process.env.FIXTURE === 'go';
+const refresh = process.env.FIXTURE === 'refresh';
 const blocked = process.env.FIXTURE === 'blocked';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
 if (go) {
@@ -156,7 +157,9 @@ server.listen(8899, '127.0.0.1', async () => {
       };`);
     const preview = process.env.UPKEEP_PROPOSE !== 'true';
     const {stdout} = await promisify(execFile)(preview ? 'upkeep' : 'renovate', preview ? ['preview'] : [], {timeout: 45000, env: {
-      ...process.env, UPKEEP_CONTINUOUS: String(blocked), RENOVATE_CONFIG_FILE: '/tmp/config.js',
+      ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh),
+      ...(refresh ? {UPKEEP_QUEUE:'apply', UPKEEP_REFRESH_BRANCH:'mp/upkeep/test-dep-1.x',
+        UPKEEP_REFRESH_HEAD:sha, UPKEEP_REFRESH_PR:'7', UPKEEP_REFRESH_PATHS:'["package.json","package-lock.json"]'} : {}), RENOVATE_CONFIG_FILE: '/tmp/config.js',
     }});
     assert.deepEqual(forbidden, []);
     assert.equal(git('rev-parse', 'main'), sha);
@@ -171,6 +174,13 @@ server.listen(8899, '127.0.0.1', async () => {
       assert.equal(summary.blocked, 0);
       assert.deepEqual(pulls, []);
       console.log('Read-only rehearsal made no Git or API writes');
+      return;
+    }
+    if (refresh) {
+      assert.deepEqual(pulls, []);
+      assert.deepEqual(writes, []);
+      assert.equal(git('rev-list','--all','--not','main'), '');
+      console.log('Missing refresh target cannot create a PR or branch');
       return;
     }
     if (blocked) {

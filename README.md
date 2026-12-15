@@ -144,7 +144,9 @@ the override and the bundled dependency fixture when updating either image.
 
 Use [continuous operation](AUTOMATION.md#continuous-operation) for one
 Deployment with an internal scheduler, isolated repository workers and
-SQLite dependency decisions. Run `upkeep --help` for the continuous and
+SQLite dependency decisions. Optional [queue maintenance](AUTOMATION.md#maintain-existing-prs)
+handles stale or superseded proposals between scans. [Independent promotions](AUTOMATION.md#independent-promotions)
+let disjoint services roll out concurrently. Run `upkeep --help` for the continuous and
 one-shot commands. CronJobs remain the default for existing installations.
 
 See [GitHub App setup and rollout controls](AUTOMATION.md) for the separate

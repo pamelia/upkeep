@@ -1,0 +1,123 @@
+package automation
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestIndependentJournal(t *testing.T) {
+	f := setup(t)
+	r := &f.r
+	r.EnableRecovery = false
+	r.IndependentQueues = true
+	first := r.Targets[0]
+	first.Probes = nil
+	first.CIDriven = true
+	first.Deliveries = []Delivery{{Directory: "web", Image: "registry.example.org/web", Namespace: "ns", Deployments: map[string]string{"web": "app"}}}
+	second := Target{Repository: "example/other", Source: "second", Deliveries: []Delivery{{Image: "registry.example.org/other"}}}
+	r.Targets = []Target{first, second}
+	r.Active = &promotion{Number: 1, Target: first, Head: head, Started: r.now}
+	if err := r.split(); err != nil {
+		t.Fatal(err)
+	}
+	if r.Version != 2 || r.Active != nil || r.Repositories[repo].Active.Number != 1 {
+		t.Fatal("lost migration intent")
+	}
+	r.current = second.Repository
+	r.Active = &promotion{Number: 2, Target: second, Head: base}
+	if err := r.save(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := runner{dir: r.dir}
+	if restarted.load() == nil {
+		t.Fatal("read split journal in shared mode")
+	}
+	restarted = runner{dir: r.dir, config: r.config, now: r.now}
+	if err := restarted.load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.split(); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.Active != nil || restarted.Repositories[repo].Active.Head != head || restarted.Repositories[second.Repository].Active.Head != base {
+		t.Fatal("lost concurrent merge intent")
+	}
+	restarted.Repositories[repo] = queueState{Frozen: "halt"}
+	// The second lane must run even though the first is frozen.
+	if err := restarted.reconcileQueues(context.Background()); err == nil || restarted.Repositories[second.Repository].Frozen != "observation deadline exceeded" || restarted.Repositories[repo].Frozen != "halt" {
+		t.Fatalf("shared freeze or skipped target: %v", err)
+	}
+	if err := restarted.reconcileQueues(context.Background()); err != nil {
+		t.Fatalf("persisted freeze prevented heartbeat: %v", err)
+	}
+	restarted.Targets = []Target{first}
+	if restarted.split() == nil {
+		t.Fatal("removed an active queue")
+	}
+}
+
+func TestQueueMigrationGuards(t *testing.T) {
+	a := Target{Repository: repo, Source: "app", Deliveries: []Delivery{{Image: "registry.example.org/web"}}}
+	b := Target{Repository: "example/other", Source: "other", Deliveries: []Delivery{{Image: "registry.example.org/web"}}}
+	r := runner{dir: t.TempDir(), config: config{Targets: []Target{a, b}}, journal: journal{Version: 1}}
+	if r.split() == nil {
+		t.Fatal("shared image")
+	}
+	r.Targets = []Target{a}
+	r.Frozen = "halt"
+	if r.split() == nil {
+		t.Fatal("migrated frozen queue")
+	}
+	r.Frozen = ""
+	r.Active = &promotion{Target: b}
+	if r.split() == nil {
+		t.Fatal("discarded unknown repository")
+	}
+}
+
+func TestMappedRuntime(t *testing.T) {
+	f := setup(t)
+	target := f.r.Targets[0]
+	target.CIDriven = true
+	target.Probes = nil
+	file := "web/Dockerfile"
+	old := "FROM node:24-slim AS build\nRUN npm ci\n"
+	next := strings.Replace(old, "24", "26", 1)
+	f.files = map[string]blobs{file: {[]byte(old), []byte(next)}}
+	check := func(want bool) {
+		t.Helper()
+		var paths []changedFile
+		for name := range f.files {
+			paths = append(paths, changedFile{name, "modified"})
+		}
+		c, ok, err := f.r.app.api.diff(context.Background(), target, f.pr(1), paths)
+		if ok != want || err != nil || ok && (c.Files != len(paths) || c.Name != "Dockerfile") {
+			t.Fatalf("runtime %+v %v %v", c, ok, err)
+		}
+	}
+	check(false)
+	target.Deliveries = []Delivery{{Directory: "other"}}
+	check(false)
+	target.Deliveries[0].Directory = "web"
+	check(true)
+	for _, bad := range []string{"FROM node:22-slim AS build", "FROM node:26 AS build", "FROM other/node:26-slim AS build", "FROM node:26-slim AS prod", "FROM python:26-slim AS build", "FROM node:26-slim AS build\nRUN echo extra"} {
+		f.files[file] = blobs{[]byte(old), []byte(bad + "\nRUN npm ci\n")}
+		check(false)
+	}
+	f.files[file] = blobs{[]byte(old), []byte(next)}
+	pkg := func(major string) string { return "{\"devDependencies\":{\"@types/node\":\"^" + major + ".0.0\"}}" }
+	lock := func(major string) []byte {
+		return []byte("{\"packages\":{\"\": " + pkg(major) + ",\"node_modules/@types/node\":{\"version\":\"" + major + ".0.0\",\"resolved\":\"https://registry.npmjs.org/node\",\"integrity\":\"sha512-abc\"}}}")
+	}
+	for _, major := range []string{"25", "26"} {
+		f.files["web/package.json"] = blobs{[]byte(pkg("24")), []byte(pkg(major))}
+		check(false)
+		f.files["web/package-lock.json"] = blobs{lock("24"), lock(major)}
+		check(major == "26")
+	}
+	b := f.files["web/package-lock.json"]
+	b.after = []byte(strings.Replace(string(b.after), "registry.npmjs.org", "other.example.org", 1))
+	f.files["web/package-lock.json"] = b
+	check(false)
+}

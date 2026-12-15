@@ -55,7 +55,7 @@ after 24 hours and inactive records are removed after 30 days. Transitions
 are available in `/tmp/decisions.jsonl` for the duration of a scan and until
 the next one starts. Treat this file as untrusted dependency metadata.
 
-The pinned Renovate build invokes two checksum-guarded hooks during continuous
+The pinned Renovate build invokes checksum-guarded hooks during continuous
 operation. After lookup the planner examines npm lockfile peer constraints
 and groups eligible direct consumers with their dependency. It also checks
 up to three Python 3 minor candidates for slim-bookworm images with adjacent,
@@ -65,13 +65,65 @@ npm lockfiles with a packages map receive an offline strict `npm ci --dry-run`
 with lifecycle scripts disabled. This validation accepts public npm registry
 artifacts only. It does not install dependencies or execute application tests.
 Stale branch pruning is disabled in this mode so deferral preserves open PRs.
-Review previously opened failures and superseded branches separately.
+For automatic cleanup, enable queue maintenance separately.
 
 To migrate, drain the previous jobs outside the scan window and retain the
 same PVC, targets and identity. Confirm a successful coordinator tick and
 a full scheduled scan for each repository. To revert, stop the Deployment
 before restoring the previous CronJobs on the same journal. Never initialize
 a replacement journal in merge mode.
+
+## Maintain existing PRs
+
+With continuous operation, set `queueMode: preview` to see what the worker
+would do. The default is `"off"`. Use `queueMode: apply` with `propose: true`
+to allow one queue change per repository per pass. Merge authority remains
+separate. Turn queue writes off before setting `observeOnly` or `onlyPR`.
+A queue preview does not disable hourly proposals or coordinator merges.
+
+While idle, each worker checks open PRs every two minutes. It can reuse
+a failed disposition for ten minutes when the heads and base are unchanged.
+The scheduler refreshes worker tokens on startup and at least every 40 minutes.
+Maintenance never triggers a full scan. An operator can supply a trusted
+`UPKEEP_QUEUE_HOOK` that runs `node /opt/upkeep/queue.js` and consumes JSON
+events containing the PR number, head and outcome.
+
+The worker only acts on a single verified bot commit on an open, same-repository
+`mp/upkeep/` branch. Drafts, labels, assignments and requested reviewers hold
+the PR out of cleanup. General pruning stays disabled.
+
+- Close a superseded PR when the base already contains its changes. A failed
+  npm lock-only PR can also be superseded when a newer signed PR includes
+  every changed package record, including deletions.
+- Defer a failed manifest-only npm PR when a recent peer blocker matches
+  the package, requested range and current manifest and lockfile hashes.
+  Rename the closed PR so a later compatible scan can propose it again.
+- Recheck the PR and base before closing. Delete only the branch at the
+  verified head using a conditional ref update. GitHub handles PR closure
+  and branch deletion separately. A concurrent push can leave a branch
+  behind for operator review.
+- For a stale Go, npm or Dockerfile proposal with conflicts or a passed gate,
+  limit Renovate to refreshing that branch. Attempt once per PR, head and
+  base within seven days. The hourly scan still runs independently. Other
+  failures stay open for review. A refresh must pass CI on the new head.
+
+## Independent promotions
+
+By default one rollout runs at a time. Set `independentQueues: true` only
+for disjoint delivery targets with recovery disabled. The coordinator keeps
+one lock and one journal. One repository can proceed while another observes
+a rollout or remains frozen. Each still needs 30 minutes of healthy samples.
+Shared Flux sources, images, deployments or API services block migration.
+
+Back up the locked journal and resolve any shared freeze before enabling
+this option. The first tick atomically moves a pending promotion to its
+unchanged target in the version 2 journal. Inspect `Repositories` by repository
+name for `Active` and `Frozen`. An older reader or shared mode refuses version 2.
+Use a compatible build for rollback. To return to version 1, drain all queues,
+stop the coordinator, retain a backup and verify that no entry has active
+work or a freeze. Only then remove `Repositories` and set `Version` to 1,
+preserving all other fields. Never replay a pre-migration snapshot over
+newer merges.
 
 ## Register locally
 
@@ -198,7 +250,7 @@ repository-owned GHCR images and K3s are excluded from proposals. Keep Flux
 image promotion in charge of application releases. Renovate automerge is off.
 
 The coordinator checks the first 100 open PRs on the selected base every
-minute while idle. Only an App-owned same-repository branch under mp/upkeep/
+two minutes while idle in continuous mode. Only an App-owned same-repository branch under mp/upkeep/
 with a verified bot proposal, current base, clean merge state and one
 successful upgrade-gate from GitHub Actions on the same head may advance.
 It reads the file list from that immutable commit and inspects complete blobs.
@@ -219,6 +271,10 @@ switches off. No component inventory is needed.
 - An npm package-lock.json update, optionally with matching dependency
   versions in package.json. Script changes stay in review.
 - Chart version edits in one Flux HelmRelease YAML file.
+- In a mapped delivery directory, an increase to a numeric Node, Go or
+  Python base tag in a Dockerfile. The image name, distribution, stage name
+  and other instructions must stay unchanged. Node can include a matching
+  `@types/node` dev dependency and registry lockfile in the same PR.
 
 Other changes, including added or deleted files, stay in review. The project
 owns compatibility and the content of its required check. A green check only

@@ -1,4 +1,8 @@
 {{- if .Values.enabled }}
+{{- if not (has .Values.queueMode (list "off" "preview" "apply")) }}{{ fail "invalid queue mode" }}{{ end }}
+{{- if and (ne .Values.queueMode "off") (not .Values.continuous) }}{{ fail "queue maintenance requires continuous mode" }}{{ end }}
+{{- if and (eq .Values.queueMode "apply") (not .Values.propose) }}{{ fail "queue writes require proposals" }}{{ end }}
+{{- if and .Values.independentQueues (or .Values.proposalsOnly .Values.enableRecovery) }}{{ fail "independent queues require a coordinator without recovery" }}{{ end }}
 {{- if not (regexMatch "^[^ ]+@sha256:[a-f0-9]{64}$" .Values.image) }}{{ fail "pin the automation image by digest" }}{{ end }}
 {{- if or (not .Values.targets) (gt (len .Release.Name) 36) }}{{ fail "provide repositories and a short release name" }}{{ end }}
 {{- if and .Values.enableRecovery (not .Values.enableMerges) }}{{ fail "recovery requires merge permission" }}{{ end }}
@@ -8,6 +12,8 @@
 {{- $apis := list }}
 {{- $legacy := false }}
 {{- range .Values.targets }}
+{{- if and (eq $.Values.queueMode "apply") (or .observeOnly .onlyPR) }}{{ fail "queue writes require unrestricted targets" }}{{ end }}
+{{- if and $.Values.independentQueues (not .deliveries) }}{{ fail "independent queues require mapped deliveries" }}{{ end }}
 {{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
 {{- if and $.Values.enableMerges (not .probes) (not .deliveries) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
 {{- if and .deliveries (or .probes (not .ciDriven) $.Values.enableRecovery) }}{{ fail "deliveries require CI-driven mode without probes or recovery" }}{{ end }}
@@ -34,7 +40,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   config.json: |
-    {{ dict "targets" .Values.targets "enableMerges" .Values.enableMerges "enableRecovery" .Values.enableRecovery | toJson }}
+    {{ dict "targets" .Values.targets "enableMerges" .Values.enableMerges "enableRecovery" .Values.enableRecovery "independentQueues" .Values.independentQueues | toJson }}
 ---
 apiVersion: v1
 kind: ServiceAccount

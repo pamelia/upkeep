@@ -17,7 +17,10 @@ function open(path) {
   db.exec(`CREATE TABLE IF NOT EXISTS decisions(
     id TEXT PRIMARY KEY, file TEXT, package TEXT, target TEXT, fingerprint TEXT,
     status TEXT, detail TEXT, checked INTEGER);
-    DELETE FROM decisions WHERE checked < unixepoch()-2592000;`);
+    CREATE TABLE IF NOT EXISTS blocked_inputs (
+      id TEXT PRIMARY KEY, file TEXT, package TEXT, requested TEXT, manifest TEXT, lockfile TEXT, fingerprint TEXT);
+    DELETE FROM decisions WHERE checked < unixepoch()-2592000;
+    DELETE FROM blocked_inputs WHERE id NOT IN (SELECT id FROM decisions WHERE status='waiting');`);
 }
 function remember(item, status, detail) {
   const {id, file, name, version, fingerprint} = item;
@@ -72,6 +75,8 @@ async function peers(packages, name, version, candidates, lookup) {
 async function npmPlan(config, file, read) {
   const path=file.packageFile;
   if (basename(path)!=='package.json') return;
+  // Invalidate prior evidence even when lookup no longer offers the update.
+  db.prepare('DELETE FROM blocked_inputs WHERE file=?').run(path);
   const lock=await read(join(dirname(path),'package-lock.json'),'utf8');
   if (!lock) return;
   const manifest=await read(path,'utf8');
@@ -88,8 +93,15 @@ async function npmPlan(config, file, read) {
     for (const u of [...d.updates].filter(stable)) {
       const name=d.depName,version=u.newVersion;
       const item={id:key(path,name,version),file:path,name,version,fingerprint};
+      function evidence() {
+        if (typeof u.newValue!=='string' || !u.newValue || u.newValue===d.currentValue) return;
+        const hashFile=s=>createHash('sha256').update(s).digest('hex');
+        db.prepare('INSERT OR REPLACE INTO blocked_inputs VALUES(?,?,?,?,?,?,?)')
+          .run(item.id,path,name,u.newValue,hashFile(manifest),hashFile(lock),fingerprint);
+      }
       const prev=recent(item);
       if (prev && ['waiting','lockfile'].includes(prev.status)) {
+        if (prev.status==='waiting') evidence();
         d.updates=d.updates.filter(x=>x!==u);
         continue;
       }
@@ -97,6 +109,7 @@ async function npmPlan(config, file, read) {
       try { result=await peers(packages,name,version,candidates,metadata); }
       catch { result={blocked:'peer metadata unavailable'}; }
       if (result.blocked) {
+        if (!result.blocked.endsWith('unavailable')) evidence();
         remember(item,result.blocked.endsWith('unavailable')?'retry':'waiting',result.blocked);
         d.updates=d.updates.filter(x=>x!==u);
       } else if (result.group.length) {

@@ -64,6 +64,18 @@ insert('process/extract-update.js', 'const { branches, branchList } = await bran
      const {readLocalFile} = await import('../../../util/fs/index.js');
      await (await import('/opt/upkeep/decisions.js')).default.plan(config, packageFiles, readLocalFile);
    }`);
+insert('process/extract-update.js', 'sortBranches(branches);',
+  `if (process.env.UPKEEP_REFRESH_BRANCH) {
+     const only = branches.filter(b => b.branchName === process.env.UPKEEP_REFRESH_BRANCH);
+     branches.splice(0, branches.length, ...only);
+   }`);
+insert('update/branch/index.js', 'if (branchPr) {\n\t\tconfig.rebaseRequested = await rebaseCheck(config, branchPr);',
+  `if (process.env.UPKEEP_REFRESH_BRANCH &&
+       (!branchExists || config.branchName !== process.env.UPKEEP_REFRESH_BRANCH ||
+        String(branchPr?.number) !== process.env.UPKEEP_REFRESH_PR ||
+        await scm.getBranchCommit(config.branchName) !== process.env.UPKEEP_REFRESH_HEAD)) {
+     return {branchExists,result:'no-work'};
+   }`);
 insert('update/branch/index.js', 'commitSha = await commitFilesToBranch(config);',
   `if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config)) {
      logger.warn("lock file failed Upkeep preflight");

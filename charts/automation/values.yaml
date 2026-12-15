@@ -16,3 +16,6 @@ journalClaim: ""
 targets: []
 # Opt into one Recreate Deployment in place of CronJobs.
 continuous: false
+# Queue maintenance is independent of merge authority and requires continuous workers.
+queueMode: "off"
+independentQueues: false

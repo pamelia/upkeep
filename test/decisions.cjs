@@ -27,6 +27,20 @@ async function test(){
     assert.deepEqual(dep.updates,[{newValue:'3.14-slim-bookworm'}]);
     assert.equal(fs.readFileSync('/tmp/decisions.jsonl','utf8').trim().split('\n').length,2);
   }
+  const queue=require('/opt/upkeep/queue.js');
+  const db=queue.store('/tmp/test.db');
+  const manifest=JSON.stringify(pkg);
+  const pinned=JSON.stringify({packages:installed});
+  for (let n=0;n<2;n++) {
+    const dep={depName:'lib',currentValue:'1.0.0',updates:[{newValue:'2.0.0',newVersion:'2.0.0'}]};
+    await d.npmPlan({}, {packageFile:'package.json',deps:[dep]},path=>path==='package.json'?manifest:pinned);
+    assert.deepEqual(dep.updates,[]);
+    const rows=db.prepare('SELECT * FROM blocked_inputs').all();
+    assert(queue.waiting({file:'package.json',before:manifest,after:manifest.replace('"lib":"1.0.0"','"lib":"2.0.0"'),current:manifest},rows,pinned));
+  }
+  await d.npmPlan({}, {packageFile:'package.json',deps:[]},()=>null);
+  assert.deepEqual(db.prepare('SELECT * FROM blocked_inputs').all(),[]);
+  db.close();
   assert.equal(d.recent({id:'missing',fingerprint:'abc'}),undefined);
   console.log('Validated npm lockfiles, peer resolution, wheel fallback and SQLite deduplication');
 }
