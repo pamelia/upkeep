@@ -17,17 +17,22 @@ git('config', '--global', 'user.email', 'fixture@example.org');
 const go = process.env.FIXTURE === 'go';
 const refresh = process.env.FIXTURE === 'refresh';
 const blocked = process.env.FIXTURE === 'blocked';
+const batch = ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
+const all = process.env.FIXTURE === 'all';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
-if (go) {
+if (batch) original.dependencies['another-dep']='1.0.0';
+if (go || all) {
   fs.writeFileSync('go.mod', 'module example.org/service\n\ngo 1.27.4\n');
   fs.writeFileSync('service.go', 'package service\n');
   git('add', 'go.mod', 'service.go');
-} else {
+}
+if (!go) {
   fs.writeFileSync('package.json', JSON.stringify(original));
   fs.writeFileSync('package-lock.json', JSON.stringify({
     name: original.name, version: original.version, lockfileVersion: 3, requires: true,
     packages: {
       '': original,
+      ...(batch ? {'node_modules/another-dep': {version:'1.0.0',resolved:'http://127.0.0.1:8899/npm/another-dep/-/another-dep-1.0.0.tgz'}} : {}),
       'node_modules/test-dep': {version: '1.0.0', resolved: 'http://127.0.0.1:8899/npm/test-dep/-/test-dep-1.0.0.tgz'},
     },
   }));
@@ -103,6 +108,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, {'Content-Type': 'application/octet-stream'});
     return res.end(execFileSync('tar', ['-czf', '-', '-C', '/tmp', 'package']));
   }
+  if (path === '/npm/another-dep') {
+    const name='another-dep';
+    return respond({name, 'dist-tags':{latest:'1.1.0'},
+      versions:Object.fromEntries(['1.0.0','1.1.0'].map(version=>[version,{name,version,
+        dist:{tarball:registry+name+'/-/'+name+'-'+version+'.tgz'}}])),
+      time:{'1.0.0':old,'1.1.0':old}});
+  }
   if (path === '/npm/test-dep') {
     return respond({
       name: 'test-dep', 'dist-tags': {latest},
@@ -158,6 +170,7 @@ server.listen(8899, '127.0.0.1', async () => {
     const preview = process.env.UPKEEP_PROPOSE !== 'true';
     const {stdout} = await promisify(execFile)(preview ? 'upkeep' : 'renovate', preview ? ['preview'] : [], {timeout: 45000, env: {
       ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh),
+      UPKEEP_BATCH_MODE: batch ? (all ? 'all' : 'per-manifest') : 'individual',
       ...(refresh ? {UPKEEP_QUEUE:'apply', UPKEEP_REFRESH_BRANCH:'mp/upkeep/test-dep-1.x',
         UPKEEP_REFRESH_HEAD:sha, UPKEEP_REFRESH_PR:'7', UPKEEP_REFRESH_PATHS:'["package.json","package-lock.json"]'} : {}), RENOVATE_CONFIG_FILE: '/tmp/config.js',
     }});
@@ -169,7 +182,10 @@ server.listen(8899, '127.0.0.1', async () => {
       assert.equal(plan.status, 'would-propose');
       assert.equal(plan.ci, 'not-run');
       assert.deepEqual(plan.files, ['package-lock.json', 'package.json']);
-      assert.equal(plan.updates[0].to, '1.0.1');
+      if (batch) {
+        assert.deepEqual(plan.updates.map(u=>u.package).sort(),['another-dep','test-dep']);
+        assert.equal(plan.branch,'mp/upkeep/batch/package.json/non-major');
+      } else assert.equal(plan.updates[0].to, '1.0.1');
       assert.equal(summary.wouldPropose, 1);
       assert.equal(summary.blocked, 0);
       assert.deepEqual(pulls, []);
@@ -202,7 +218,13 @@ server.listen(8899, '127.0.0.1', async () => {
       console.log('Created a fixture PR from stable Go releases without timestamps');
       return;
     }
-    assert.match(pr.title, /^chore\(deps\): .*1\.0\.1/);
+    if (batch) {
+      const ref=pr.head.split(':')[1];
+      assert.equal(ref,all?'mp/upkeep/all-dependencies':'mp/upkeep/batch/package.json/non-major');
+      if (all) assert.match(git('show',ref+':go.mod'),/^go 1\.27\.5$/m);
+      assert.equal(JSON.parse(git('show',ref+':package.json')).dependencies['another-dep'],'1.1.0');
+      assert.equal(JSON.parse(git('show',ref+':package-lock.json')).packages['node_modules/another-dep'].version,'1.1.0');
+    } else assert.match(pr.title, /^chore\(deps\): .*1\.0\.1/);
     const changed = JSON.parse(git('show', pr.head.split(':')[1] + ':package.json'));
     assert.equal(changed.dependencies['test-dep'], '1.0.1');
     const lock = JSON.parse(git('show', pr.head.split(':')[1] + ':package-lock.json'));

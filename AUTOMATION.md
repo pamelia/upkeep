@@ -73,6 +73,40 @@ a full scheduled scan for each repository. To revert, stop the Deployment
 before restoring the previous CronJobs on the same journal. Never initialize
 a replacement journal in merge mode.
 
+## Batch dependency updates
+
+Set `batchMode` in the automation chart. The global default is `individual`.
+An optional target-level setting overrides it for one repository. Both
+continuous workers and proposal CronJobs use this setting, including previews.
+
+| Mode | PR scope |
+| --- | --- |
+| `individual` | Keep normal per-dependency PRs and existing compatibility groups such as React and its peers. |
+| `per-manifest` | Combine minor and patch updates for the same manifest, including matching lockfile changes. Keep major updates and digests separate unless a compatibility group applies. |
+| `all` | Request one repository-wide PR for eligible updates, including majors. A failure holds the whole batch. |
+
+For example, to batch by manifest everywhere except one repository, add the
+following keys to the existing settings. Keep the other fields of each target.
+
+```yaml
+batchMode: per-manifest
+targets:
+  - repository: example/service
+    branch: main
+    namespace: flux-system
+    source: service
+    batchMode: all
+```
+
+A batch uses one PR slot. All changes in it share one CI result and one
+observation window when eligible for promotion. Use `per-manifest` for
+automated delivery of several Go or npm updates in the same project.
+Changes spanning directories, unrelated file types or unverified deployment
+targets stay in review. Age requirements, exclusions, artifact checks and
+the required CI gate still apply. Grouping does not make an incompatible
+version eligible. Existing PRs keep their original branches when switching
+modes. Review any overlapping PRs before merging a new batch.
+
 ## Maintain existing PRs
 
 With continuous operation, set `queueMode: preview` to see what the worker
