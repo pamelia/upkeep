@@ -79,6 +79,31 @@ module.exports = {
   ],
 };
 
+// Apply grouping after the existing exclusions and manager-specific rules.
+// The complete path keeps manifests in different subtrees on distinct refs.
+const mode = process.env.UPKEEP_BATCH_MODE || 'individual';
+if (!['individual', 'per-manifest', 'all'].includes(mode)) throw Error('invalid batch mode');
+if (mode === 'per-manifest') {
+  module.exports.packageRules.push({
+    matchUpdateTypes: ['minor', 'patch'],
+    groupName: '{{{packageFile}}} dependencies',
+    groupSlug: 'non-major',
+    additionalBranchPrefix: 'batch/{{{packageFile}}}/',
+    prPriority: 1,
+  });
+} else if (mode === 'all') {
+  module.exports.packageRules.push({
+    matchPackageNames: ['*'],
+    groupName: 'all dependencies',
+    groupSlug: 'all-dependencies',
+    additionalBranchPrefix: '',
+    separateMajorMinor: false,
+    separateMultipleMajor: false,
+    separateMultipleMinor: false,
+    separateMinorPatch: false,
+  });
+}
+
 if (process.env.UPKEEP_CONTINUOUS === 'true') {
   // A deferred candidate must not cause Renovate to close an existing PR.
   module.exports.pruneStaleBranches = false;
@@ -95,6 +120,7 @@ if (process.env.UPKEEP_REFRESH_BRANCH) {
       !/^mp\/upkeep\/[\w./-]+$/.test(process.env.UPKEEP_REFRESH_BRANCH) ||
       !/^[a-f0-9]{40}$/.test(process.env.UPKEEP_REFRESH_HEAD) ||
       !/^[1-9]\d*$/.test(process.env.UPKEEP_REFRESH_PR)) throw Error('invalid refresh');
-  module.exports.includePaths = JSON.parse(process.env.UPKEEP_REFRESH_PATHS);
+  // A repository batch must never be regenerated from a partial inventory.
+  if (mode !== 'all') module.exports.includePaths = JSON.parse(process.env.UPKEEP_REFRESH_PATHS);
   module.exports.pruneStaleBranches = false;
 }

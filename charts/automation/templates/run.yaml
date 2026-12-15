@@ -81,6 +81,7 @@ spec:
             - {name: UPKEEP_CONTINUOUS, value: "true"}
             - {name: UPKEEP_SOURCE, value: {{ $target.source | quote }}}
             - {name: UPKEEP_REPOSITORY, value: {{ $target.repository | quote }}}
+            - {name: UPKEEP_BATCH_MODE, value: {{ default $.Values.batchMode $target.batchMode | quote }}}
             - {name: RENOVATE_CONFIG_FILE, value: /opt/upkeep/propose.js}
             - {name: HOME, value: /tmp}
             - {name: GOPROXY, value: "https://proxy.golang.org"}

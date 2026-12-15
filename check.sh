@@ -31,6 +31,9 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop AL
   test "$(echo 42 | jq -c .)" = 42
   test ! -e /tmp/containerbase
   renovate-config-validator --strict /opt/upkeep/propose.js
+  for mode in per-manifest all; do
+    UPKEEP_CONTINUOUS=true UPKEEP_BATCH_MODE=$mode renovate-config-validator --strict /opt/upkeep/propose.js
+  done
   node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==\"full\"||c.allowScripts||c.requireConfig!==\"ignored\")process.exit(1)"
   UPKEEP_PROPOSE=true node -e "const c=require(\"/opt/upkeep/propose.js\");if(c.automerge||c.dryRun!==null||c.repositories[0]!==\"example/service\")process.exit(1)"'
 
@@ -48,6 +51,20 @@ targets:
 VALUES
 helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" > "$tmp/jobs.yaml"
 test "$(grep -c '^kind: CronJob$' "$tmp/jobs.yaml")" -eq 3
+test "$(grep -Fc 'name: UPKEEP_BATCH_MODE, value: "individual"' "$tmp/jobs.yaml")" -eq 2
+for flags in 'batchMode=typo' 'targets[0].batchMode=typo'; do
+  if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" --set "$flags" >/dev/null 2>&1; then
+    echo "accepted invalid batching $flags" >&2
+    exit 1
+  fi
+done
+for continuous in true false; do
+  helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" \
+    --set "continuous=$continuous,batchMode=per-manifest,targets[0].batchMode=all" > "$tmp/batches.yaml"
+  test "$(grep -Fc 'name: UPKEEP_BATCH_MODE, value: "all"' "$tmp/batches.yaml")" -eq 1
+  test "$(grep -Fc 'name: UPKEEP_BATCH_MODE, value: "per-manifest"' "$tmp/batches.yaml")" -eq 1
+  if grep -q '"batchMode"' "$tmp/batches.yaml"; then exit 1; fi
+done
 grep -q '"enableMerges":false' "$tmp/jobs.yaml"
 grep -q '"enableRecovery":false' "$tmp/jobs.yaml"
 grep -q '"ciDriven":true' "$tmp/jobs.yaml"
@@ -123,9 +140,9 @@ docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
 
 # Use an isolated registry, HTTP Git transport and GitHub API with no egress.
 printf 'ghs_localfixture' > "$tmp/auth/token"
-for fixture in dry-run npm go blocked refresh; do
+for fixture in dry-run npm go blocked refresh per-manifest all batch-preview; do
   propose=true
-  if [[ "$fixture" == dry-run ]]; then propose=false; fi
+  if [[ "$fixture" == dry-run || "$fixture" == batch-preview ]]; then propose=false; fi
   docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --tmpfs /decisions:rw,mode=1777 --cap-drop ALL \
     --security-opt no-new-privileges -v "$tmp/auth:/run/upkeep:ro" \
     -v "$PWD/test/proposal.cjs:/test.cjs:ro" -e HOME=/tmp -e FIXTURE="$fixture" -e UPKEEP_PROPOSE="$propose" \

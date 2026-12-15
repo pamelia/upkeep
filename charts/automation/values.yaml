@@ -19,3 +19,7 @@ continuous: false
 # Queue maintenance is independent of merge authority and requires continuous workers.
 queueMode: "off"
 independentQueues: false
+# Proposal grouping. Each target may override this with its own batchMode.
+# individual keeps existing compatibility groups. per-manifest combines minor
+# and patch changes in one file. all requests one repository-wide PR.
+batchMode: individual

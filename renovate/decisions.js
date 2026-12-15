@@ -121,7 +121,9 @@ async function npmPlan(config, file, read) {
         const suite=existing?.matchPackageNames.filter(n=>!n.includes('*')&&candidates.has(n))||[];
         members.push(...suite.filter(n=>!members.includes(n)));
         const slug=existing&&u.updateType==='major' ? 'major-'+existing.groupName.toLowerCase().replace(/ /g,'-') : undefined;
-        config.packageRules.push({matchManagers:['npm'],matchFileNames:[path],matchPackageNames:members,
+        // A repository batch already includes these peers. A narrower rule
+        // would accidentally split them back out of that branch.
+        if (process.env.UPKEEP_BATCH_MODE !== 'all') config.packageRules.push({matchManagers:['npm'],matchFileNames:[path],matchPackageNames:members,
           groupName:existing?.groupName||name+' peers',...(slug?{groupSlug:slug}:{}),additionalBranchPrefix:'{{parentDir}}-',separateMajorMinor:false});
         remember(item,'coordinated',result.group.map(n=>n+' '+candidates.get(n).newVersion).join(', '));
       } else if (db.prepare('SELECT 1 FROM decisions WHERE id=?').get(item.id)) {
