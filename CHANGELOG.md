@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/pamelia/upkeep/compare/v1.1.1...v1.2.0) (2026-12-15)
+
+
+### Features
+
+* **automation:** maintain open proposals between scans ([95f27db](https://github.com/pamelia/upkeep/commit/95f27dbdf9d29ae08e91815e07df4e7a840ea359))
+* **automation:** run continuous upgrades with persistent dependency checks ([9a9323b](https://github.com/pamelia/upkeep/commit/9a9323b48cd5cf3539b7242eaaa2a681ea66c874))
+
 ## [1.1.1](https://github.com/pamelia/upkeep/compare/v1.1.0...v1.1.1) (2026-12-14)
 
 
