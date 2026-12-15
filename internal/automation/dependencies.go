@@ -14,6 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
 )
 
 // The repository owns compatibility tests. Upkeep still verifies that a
@@ -39,6 +40,8 @@ func dependencyChange(repo string, files map[string]blobs) (change, bool) {
 	switch {
 	case len(files) == 1 && (strings.HasSuffix(paths[0], ".yaml") || strings.HasSuffix(paths[0], ".yml")) && helmVersions(files[paths[0]]):
 		kind = "Helm"
+	case dockerVersions(byName):
+		kind = "Dockerfile"
 	case only(byName, "go.mod", "go.sum") && goVersions(byName["go.mod"], len(byName) == 2):
 		kind = "Go"
 	case only(byName, "package-lock.json", "package.json") && npmVersions(byName):
@@ -68,7 +71,7 @@ func safePath(file string) bool {
 
 func dependencyFile(file string) bool {
 	switch path.Base(file) {
-	case "go.mod", "go.sum", "package.json", "package-lock.json":
+	case "Dockerfile", "go.mod", "go.sum", "package.json", "package-lock.json":
 		return true
 	}
 	return false
@@ -204,4 +207,54 @@ func helmVersions(b blobs) bool {
 	var before, after []string
 	a, c := normalize(b.before, &before), normalize(b.after, &after)
 	return len(a) > 0 && len(before) > 0 && len(before) == len(after) && !slices.Equal(before, after) && bytes.Equal(a, c)
+}
+
+// A runtime upgrade may only replace the numeric tag. Keep the repository,
+// distribution, stage alias, and every other Dockerfile instruction byte-identical.
+var runtimeTag = regexp.MustCompile(`^FROM (node|python|golang):([1-9][0-9]{0,3}(?:[.][0-9]{1,4}){0,2})(-[a-z0-9][a-z0-9.-]*)?( AS [A-Za-z0-9_-]+)?$`)
+
+func dockerVersions(files map[string]blobs) bool {
+	b, ok := files["Dockerfile"]
+	if !ok || len(files) != 1 && len(files) != 3 {
+		return false
+	}
+	old, next := strings.Split(string(b.before), "\n"), strings.Split(string(b.after), "\n")
+	if len(old) != len(next) {
+		return false
+	}
+	image, from, to := "", "", ""
+	for i, line := range old {
+		if line == next[i] {
+			continue
+		}
+		a, z := runtimeTag.FindStringSubmatch(line), runtimeTag.FindStringSubmatch(next[i])
+		if a == nil || z == nil || a[1] != z[1] || a[3] != z[3] || a[4] != z[4] || strings.Count(a[2], ".") != strings.Count(z[2], ".") ||
+			!semver.IsValid("v"+a[2]) || !semver.IsValid("v"+z[2]) || semver.Compare("v"+a[2], "v"+z[2]) >= 0 {
+			return false
+		}
+		if image != "" && (image != a[1] || from != a[2] || to != z[2]) {
+			return false
+		}
+		image, from, to = a[1], a[2], z[2]
+	}
+	if len(files) == 1 {
+		return image != ""
+	}
+	if image != "node" || !npmVersions(files) {
+		return false
+	}
+	var before, after map[string]any
+	pkg := files["package.json"]
+	if json.Unmarshal(pkg.before, &before) != nil || json.Unmarshal(pkg.after, &after) != nil {
+		return false
+	}
+	deps, _ := before["devDependencies"].(map[string]any)
+	newer, _ := after["devDependencies"].(map[string]any)
+	prev, _ := deps["@types/node"].(string)
+	nextRange, _ := newer["@types/node"].(string)
+	if prev == "" || nextRange == "" || semver.Major("v"+strings.TrimLeft(prev, "~^")) != semver.Major("v"+from) || semver.Major("v"+strings.TrimLeft(nextRange, "~^")) != semver.Major("v"+to) {
+		return false
+	}
+	deps["@types/node"] = nextRange
+	return reflect.DeepEqual(before, after)
 }

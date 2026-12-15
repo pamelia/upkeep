@@ -66,7 +66,7 @@ func (t Target) validateDelivery(recovery bool) error {
 }
 
 func (t Target) delivery(c change) (Delivery, bool) {
-	if c.Name == "npm" || c.Name == "Go" {
+	if c.Name == "npm" || c.Name == "Go" || c.Name == "Dockerfile" {
 		for _, d := range t.Deliveries {
 			if c.Directory == d.Directory {
 				return d, true

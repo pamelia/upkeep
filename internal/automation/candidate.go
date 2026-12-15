@@ -137,7 +137,7 @@ type changedFile struct{ Filename, Status string }
 
 func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (change, bool, error) {
 	repo := t.Repository
-	if p.Changed < 1 || p.Changed > 2 || !t.CIDriven && p.Changed != 1 {
+	if p.Changed < 1 || p.Changed > 3 || !t.CIDriven && p.Changed != 1 {
 		return change{}, false, nil
 	}
 	if len(files) != p.Changed {
@@ -172,9 +172,12 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 		return change{}, false, nil
 	}
 	d, ok := dependencyChange(repo, data)
+	if d.Name == "Dockerfile" && len(t.Deliveries) == 0 {
+		return change{}, false, nil
+	}
 	if ok && len(t.Deliveries) > 0 {
 		_, ok = t.delivery(d)
-		if ok && d.Name == "npm" {
+		if ok && (d.Name == "npm" || d.Name == "Dockerfile" && d.Files > 1) {
 			ok = registryLock(data[path.Join(d.Directory, "package-lock.json")])
 		}
 	}

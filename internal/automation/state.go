@@ -14,6 +14,7 @@ import (
 // All installations share one journal. Persist intent before side effects so
 // a lost response never frees the queue or replays a merge on a new head.
 type journal struct {
+	Repositories map[string]queueState `json:",omitempty"`
 	LastVerified string
 	Version      int
 	Active       *promotion
@@ -39,6 +40,7 @@ type promotion struct {
 type config struct {
 	Targets                      []Target
 	EnableMerges, EnableRecovery bool
+	IndependentQueues            bool
 }
 type runner struct {
 	config
@@ -48,10 +50,11 @@ type runner struct {
 	dir       string
 	now       time.Time
 	notifyURL string
+	current   string
 }
 
 func (r *runner) save() error {
-	data, err := json.MarshalIndent(r.journal, "", "  ")
+	data, err := json.MarshalIndent(r.snapshot(), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -95,7 +98,7 @@ func (r *runner) load() error {
 	if err != nil {
 		return err
 	}
-	if json.Unmarshal(data, &r.journal) != nil || r.Version != 1 {
+	if json.Unmarshal(data, &r.journal) != nil || (r.Version != 1 && !(r.IndependentQueues && r.Version == 2)) || (r.Version == 1 && r.Repositories != nil) {
 		return errors.New("invalid promotion journal")
 	}
 	return nil
@@ -146,6 +149,9 @@ func (a App) Reconcile(ctx context.Context, path, dir string) error {
 	defer lock.Close()
 	if err = r.load(); err != nil {
 		return err
+	}
+	if r.IndependentQueues {
+		return r.reconcileQueues(ctx)
 	}
 	if err = r.tick(ctx); err != nil {
 		return err

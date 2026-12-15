@@ -90,21 +90,24 @@ func service(mode string) error {
 		})
 	}()
 	last := make([]int64, len(cfg.Targets))
+	renewed := make([]time.Time, len(cfg.Targets))
+	queue := os.Getenv("UPKEEP_QUEUE")
 	every(ctx, 5*time.Second, func(now time.Time) {
-		slot, ok := scanSlot(now, minute)
-		if !ok {
-			return
-		}
+		slot, due := scanSlot(now, minute)
 		for i, t := range cfg.Targets {
-			if last[i] == slot {
+			scan := due && last[i] != slot
+			if !scan && (queue == "" || queue == "off" || now.Sub(renewed[i]) < 40*time.Minute) {
 				continue
 			}
 			dir := fmt.Sprintf("/dispatch/%d", i)
-			if err := dispatch(ctx, dir, t.Repository, slot); err != nil {
+			if err := dispatch(ctx, dir, t.Repository, slot, scan); err != nil {
 				fmt.Fprintln(os.Stderr, "dispatch failed for", t.Repository, err)
 				continue
 			}
-			last[i] = slot
+			renewed[i] = now
+			if scan {
+				last[i] = slot
+			}
 		}
 	})
 	<-done
@@ -139,7 +142,7 @@ func publish(path string, value string) error {
 
 // The scheduler is the sole writer to each repository's memory volume.
 // A worker only sees its own installation token. Publish the slot last.
-func dispatch(parent context.Context, dir, repo string, slot int64) error {
+func dispatch(parent context.Context, dir, repo string, slot int64, scan bool) error {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	app, err := automation.LoadApp("/run/app")
@@ -155,6 +158,9 @@ func dispatch(parent context.Context, dir, repo string, slot int64) error {
 	}
 	if err = os.Rename(tmp, filepath.Join(dir, "token")); err != nil {
 		return err
+	}
+	if !scan {
+		return nil
 	}
 	return publish(filepath.Join(dir, "slot"), strconv.FormatInt(slot, 10))
 }
@@ -180,9 +186,27 @@ func claim(dir string, slot int64, now time.Time) (bool, error) {
 
 func worker(ctx context.Context) error {
 	var seen string
+	var lastQueue int64
+	queue := os.Getenv("UPKEEP_QUEUE")
 	every(ctx, 3*time.Second, func(now time.Time) {
 		data, err := os.ReadFile("/run/upkeep/slot")
 		if os.IsNotExist(err) || (err == nil && string(data) == seen) {
+			// Serialize maintenance and hourly discovery in the repository worker.
+			// A token refresh alone never starts a new discovery run.
+			slot := now.Unix() / 120
+			if (queue == "apply" || queue == "preview") && lastQueue != slot {
+				if _, err := os.Stat("/run/upkeep/token"); err != nil {
+					return
+				}
+				lastQueue = slot
+				name, args := "node", []string{"/opt/upkeep/queue.js"}
+				if hook := os.Getenv("UPKEEP_QUEUE_HOOK"); hook != "" {
+					name, args = "/bin/bash", []string{hook}
+				}
+				if err := bounded(ctx, 4*time.Minute, name, args...); err != nil {
+					fmt.Fprintln(os.Stderr, "queue maintenance failed:", err)
+				}
+			}
 			return
 		}
 		slot, e := strconv.ParseInt(string(data), 10, 64)

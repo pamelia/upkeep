@@ -87,3 +87,14 @@ if (process.env.UPKEEP_CONTINUOUS === 'true') {
     matchCurrentValue: '/^3[.][0-9]+-slim-bookworm$/', separateMultipleMinor: true,
   });
 }
+
+if (process.env.UPKEEP_REFRESH_BRANCH) {
+  // Extract only the affected proposal inputs. The pinned branch writer also
+  // checks the open PR number and exact branch head before updating it.
+  if (process.env.UPKEEP_CONTINUOUS !== 'true' || process.env.UPKEEP_QUEUE !== 'apply' ||
+      !/^mp\/upkeep\/[\w./-]+$/.test(process.env.UPKEEP_REFRESH_BRANCH) ||
+      !/^[a-f0-9]{40}$/.test(process.env.UPKEEP_REFRESH_HEAD) ||
+      !/^[1-9]\d*$/.test(process.env.UPKEEP_REFRESH_PR)) throw Error('invalid refresh');
+  module.exports.includePaths = JSON.parse(process.env.UPKEEP_REFRESH_PATHS);
+  module.exports.pruneStaleBranches = false;
+}
