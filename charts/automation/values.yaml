@@ -14,3 +14,5 @@ proposalSchedule: "37 * * * *"
 # An existing persistent volume claim with POSIX locks and atomic rename.
 journalClaim: ""
 targets: []
+# Opt into one Recreate Deployment in place of CronJobs.
+continuous: false

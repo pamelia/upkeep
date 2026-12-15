@@ -47,6 +47,30 @@ RUN ln -s /usr/local/renovate/node_modules/.pnpm/tar@8.1.3/node_modules/tar /usr
 # Renovate runs go mod tidy for Go proposals with binarySource=global.
 COPY --from=toolchain /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
+# Hook after registry lookup and before publishing. Fail the build on any
+# upstream source drift. One-shot commands retain upstream behaviour.
+WORKDIR /usr/local/renovate/dist/workers/repository
+RUN echo '546f15bc907bbd0be79f2097d308027bd43f1c41c06b6ef2d1d9cadf111b82d0  process/extract-update.js' | sha256sum -c - && \
+    echo 'f99699fe032a48bdbbd9614952ba8d1e74cf168a631dc66778395a23c4a2d044  update/branch/index.js' | sha256sum -c -
+RUN node <<'JS'
+const fs = require('node:fs');
+function insert(path, marker, extra) {
+  const src = fs.readFileSync(path, 'utf8');
+  if (src.split(marker).length !== 2) throw Error('unexpected upstream implementation');
+  fs.writeFileSync(path, src.replace(marker, extra+'\n'+marker));
+}
+insert('process/extract-update.js', 'const { branches, branchList } = await branchifyUpgrades(config, packageFiles);',
+  `if (process.env.UPKEEP_CONTINUOUS === 'true') {
+     const {readLocalFile} = await import('../../../util/fs/index.js');
+     await (await import('/opt/upkeep/decisions.js')).default.plan(config, packageFiles, readLocalFile);
+   }`);
+insert('update/branch/index.js', 'commitSha = await commitFilesToBranch(config);',
+  `if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config)) {
+     logger.warn("lock file failed Upkeep preflight");
+     return {branchExists, result:'no-work'};
+   }`);
+JS
+WORKDIR /usr/src/app
 USER 12021:12021
 COPY renovate/*.js /opt/upkeep/
 COPY upkeep /usr/local/bin/upkeep

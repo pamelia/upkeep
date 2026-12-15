@@ -142,6 +142,11 @@ the override and the bundled dependency fixture when updating either image.
 
 ## Optional automation
 
+Use [continuous operation](AUTOMATION.md#continuous-operation) for one
+Deployment with an internal scheduler, isolated repository workers and
+SQLite dependency decisions. Run `upkeep --help` for the continuous and
+one-shot commands. CronJobs remain the default for existing installations.
+
 See [GitHub App setup and rollout controls](AUTOMATION.md) for the separate
 proposal and verification jobs. They are disabled by default. The discovery
 chart never mounts an App credential.

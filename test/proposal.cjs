@@ -15,6 +15,7 @@ process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
 const go = process.env.FIXTURE === 'go';
+const blocked = process.env.FIXTURE === 'blocked';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
 if (go) {
   fs.writeFileSync('go.mod', 'module example.org/service\n\ngo 1.27.4\n');
@@ -94,6 +95,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === '/npm/test-dep/-/test-dep-1.0.1.tgz') {
     archiveReads++;
+    if (blocked) return respond({message:'fixture artifact unavailable'},404);
     fs.mkdirSync('/tmp/package/node_modules/nested', {recursive: true});
     fs.writeFileSync('/tmp/package/package.json', JSON.stringify(bundled));
     fs.writeFileSync('/tmp/package/node_modules/nested/package.json', JSON.stringify({name: 'nested', version: '1.0.0'}));
@@ -154,7 +156,7 @@ server.listen(8899, '127.0.0.1', async () => {
       };`);
     const preview = process.env.UPKEEP_PROPOSE !== 'true';
     const {stdout} = await promisify(execFile)(preview ? 'upkeep' : 'renovate', preview ? ['preview'] : [], {timeout: 45000, env: {
-      ...process.env, RENOVATE_CONFIG_FILE: '/tmp/config.js',
+      ...process.env, UPKEEP_CONTINUOUS: String(blocked), RENOVATE_CONFIG_FILE: '/tmp/config.js',
     }});
     assert.deepEqual(forbidden, []);
     assert.equal(git('rev-parse', 'main'), sha);
@@ -169,6 +171,15 @@ server.listen(8899, '127.0.0.1', async () => {
       assert.equal(summary.blocked, 0);
       assert.deepEqual(pulls, []);
       console.log('Read-only rehearsal made no Git or API writes');
+      return;
+    }
+    if (blocked) {
+      assert.ok(archiveReads > 0);
+      assert.deepEqual(pulls, []);
+      assert.deepEqual(writes, []);
+      assert.equal(git('rev-list','--all','--not','main'), '');
+      assert.match(fs.readFileSync('/tmp/decisions.jsonl','utf8'), /lockfile/);
+      console.log('Blocked broken artifact before Git and PR writes');
       return;
     }
     assert.equal(pulls.length, 1);

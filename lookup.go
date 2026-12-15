@@ -148,6 +148,9 @@ func propose() error {
 	if _, err := os.Stdout.Write(inventory.Bytes()); err != nil {
 		return err
 	}
+	if os.Getenv("UPKEEP_REPAIR") == "off" {
+		return nil
+	}
 	return automation.Repair(ctx, &inventory, os.Stdout)
 }
 
