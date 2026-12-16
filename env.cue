@@ -10,27 +10,27 @@ tasks: {
 	[string]: hermetic: false
 	vet: {
 		command: "go"
-		args: ["vet", "./..."]
+		args:    ["vet", "./..."]
 	}
 	test: {
 		command: "go"
-		args: ["test", "-race", "./..."]
+		args:    ["test", "-race", "./..."]
 	}
 	lint: {
 		command: "shellcheck"
-		args: ["discover.sh", "check.sh", "scripts/cuenv", "scripts/check-discovery.sh"]
+		args:    ["discover.sh", "check.sh", "scripts/cuenv", "scripts/check-discovery.sh"]
 	}
 	fast: {
-		command: "true"
+		command:   "true"
 		dependsOn: [t.vet, t.test, t.lint]
 	}
 	discover: command: "./scripts/check-discovery.sh"
 	build: {
 		command: "bash"
-		args: ["-ec", "CGO_ENABLED=0 GOOS=linux go build -trimpath -o upkeep . && docker build --tag upkeep:check ."]
+		args:    ["-ec", "CGO_ENABLED=0 GOOS=linux go build -trimpath -o upkeep . && docker build --tag upkeep:check ."]
 	}
 	integration: {
-		command: "./check.sh"
+		command:   "./check.sh"
 		dependsOn: [t.build]
 	}
 	security: {
@@ -40,7 +40,7 @@ tasks: {
 		dependsOn: [t.build]
 	}
 	check: {
-		command: "true"
+		command:   "true"
 		dependsOn: [t.fast, t.discover, t.integration, t.security]
 	}
 }
