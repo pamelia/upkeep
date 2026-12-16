@@ -8,6 +8,8 @@
 {{- if and .Values.enableRecovery (not .Values.enableMerges) }}{{ fail "recovery requires merge permission" }}{{ end }}
 {{- $modes := list "individual" "per-manifest" "all" }}
 {{- if not (has .Values.batchMode $modes) }}{{ fail "invalid batchMode" }}{{ end }}
+{{- if not (kindIs "bool" .Values.cuenvPreflight) }}{{ fail "cuenvPreflight must be a boolean" }}{{ end }}
+{{- if and .Values.cuenvPreflight (not .Values.continuous) }}{{ fail "cuenv preflight requires continuous mode" }}{{ end }}
 {{- $targets := list }}
 {{- $sources := dict }}
 {{- $repos := dict }}
@@ -16,12 +18,9 @@
 {{- $legacy := false }}
 {{- range .Values.targets }}
 {{- if and (hasKey . "batchMode") (not (has .batchMode $modes)) }}{{ fail "invalid target batchMode" }}{{ end }}
-{{- if hasKey . "cuenvRunnerImage" }}
-{{- if not $.Values.continuous }}{{ fail "cuenv preflight requires continuous mode" }}{{ end }}
-{{- if not (regexMatch "^[^ ]+@sha256:[a-f0-9]{64}$" .cuenvRunnerImage) }}{{ fail "pin the cuenv runner image by digest" }}{{ end }}
-{{- end }}
+{{- $_ := include "upkeep.cuenvRunner" (dict "values" $.Values "target" .) }}
 {{- /* Proposal preferences are not part of an in-flight deployment's identity. */}}
-{{- $targets = append $targets (omit . "batchMode" "cuenvRunnerImage") }}
+{{- $targets = append $targets (omit . "batchMode" "cuenvRunnerImage" "cuenvPreflight") }}
 {{- if and (eq $.Values.queueMode "apply") (or .observeOnly .onlyPR) }}{{ fail "queue writes require unrestricted targets" }}{{ end }}
 {{- if and $.Values.independentQueues (not .deliveries) }}{{ fail "independent queues require mapped deliveries" }}{{ end }}
 {{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}

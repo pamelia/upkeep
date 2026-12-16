@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Exercise the real socket boundary without any network or cluster access.
 set -euo pipefail
-binary=$(./scripts/cuenv --linux-binary)
 image=${1:-upkeep:check}
+runner_image=${2:-upkeep-runner:check}
+./scripts/build-runner.sh "$image" "$runner_image"
 auth=$(mktemp -d)
 chmod 755 "$auth"
 printf 'ghs_localfixture' > "$auth/token"
@@ -16,8 +17,7 @@ cleanup() {
 trap cleanup EXIT
 flags=(--read-only --network none --tmpfs "/tmp:rw,size=1g" --cap-drop ALL --security-opt no-new-privileges)
 docker run --rm "${flags[@]}" -v "$volume:/run/cuenv" --user 0:0 --entrypoint chmod "$image" 1777 /run/cuenv
-runner=$(docker run -d "${flags[@]}" -v "$volume:/run/cuenv" -v "$binary:/usr/local/bin/cuenv:ro" \
-  --entrypoint node "$image" /opt/upkeep/cuenv-runner.js)
+runner=$(docker run -d "${flags[@]}" -v "$volume:/run/cuenv" "$runner_image")
 for attempt in {1..20}; do
   if docker exec "$runner" test -S /run/cuenv/preflight.sock; then break; fi
   if [[ "$attempt" == 20 ]]; then echo "runner did not start" >&2; exit 1; fi

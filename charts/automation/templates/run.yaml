@@ -70,6 +70,7 @@ spec:
             - {name: auth-{{ $index }}, mountPath: /dispatch/{{ $index }}}
             {{- end }}
         {{- range $index, $target := .Values.targets }}
+        {{- $runner := include "upkeep.cuenvRunner" (dict "values" $.Values "target" $target) }}
         - name: propose-{{ $index }}
           image: {{ $.Values.image | quote }}
           args: ["worker"]
@@ -79,7 +80,7 @@ spec:
             - *write
             - *repair
             - {name: UPKEEP_CONTINUOUS, value: "true"}
-            {{- if $target.cuenvRunnerImage }}
+            {{- if $runner }}
             - {name: UPKEEP_CUENV_PREFLIGHT, value: "true"}
             {{- end }}
             - {name: UPKEEP_SOURCE, value: {{ $target.source | quote }}}
@@ -96,10 +97,10 @@ spec:
             - {name: auth-{{ $index }}, mountPath: /run/upkeep, readOnly: true}
             - {name: scratch-{{ $index }}, mountPath: /tmp}
             - {name: journal, mountPath: /decisions, subPath: dependencies/{{ $target.repository | sha256sum }}}
-            {{- if $target.cuenvRunnerImage }}
+            {{- if $runner }}
             - {name: cuenv-{{ $index }}, mountPath: /run/cuenv, readOnly: true}
         - name: cuenv-{{ $index }}
-          image: {{ $target.cuenvRunnerImage | quote }}
+          image: {{ $runner | quote }}
           command: ["node", "/opt/upkeep/cuenv-runner.js"]
           resources:
             requests: {cpu: 50m, memory: 128Mi}
@@ -130,7 +131,7 @@ spec:
         {{- range $index, $target := .Values.targets }}
         - name: auth-{{ $index }}
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
-        {{- if $target.cuenvRunnerImage }}
+        {{- if include "upkeep.cuenvRunner" (dict "values" $.Values "target" $target) }}
         - name: cuenv-{{ $index }}
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: cuenv-tmp-{{ $index }}

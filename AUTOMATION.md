@@ -110,36 +110,50 @@ the same command and `--dry-run` after staging a sample dependency change.
 
 ### Runner setup
 
-Set `cuenvRunnerImage` on each trusted target in `charts/automation`. Omit
-the field to disable the runner. The chart requires continuous mode and
-a digest-pinned image. No runner is deployed by default.
+Use the `upkeep-automation-<version>.tgz` chart attached to an Upkeep
+release. It pins the worker by digest. When the official runner passes
+the publication scan, the chart also pins `ghcr.io/pamelia/upkeep-runner`.
+The runner adds the checksum-verified Linux cuenv CLI to the same worker
+build, which includes Git, Node.js, npm, Go and GNU timeout.
+
+Preflight is off by default. To enable it for **all** repositories in
+an existing continuous installation, add this setting to your values.
 
 ```yaml
+cuenvPreflight: true
+```
+
+For a mix of repositories, leave the shared setting off and opt in only
+the targets you trust. A target can also set `cuenvPreflight: false` to
+opt out of a shared default.
+
+```yaml
+enabled: true
 continuous: true
+journalClaim: upkeep-journal
 propose: false
 targets:
   - repository: example/service
     branch: main
     namespace: gitops
     source: service
-    cuenvRunnerImage: registry.example.org/service-preflight@sha256:<digest>
+    cuenvPreflight: true
 ```
 
-Build and scan a separate runner for the repository's toolchain. The simplest
-option is to extend the same Upkeep image with a reviewed Linux cuenv binary
-and the tools the tasks need. The regular Upkeep image contains the runner
-script, Git, Node.js, npm, Go and GNU timeout. It does not include cuenv.
+Trivy scans the entire runner image. Fixable HIGH or CRITICAL findings
+withhold the runner from publication. The release chart then works with
+preflight off. Enabling it without a pinned runner fails during Helm
+rendering. Check the packaged defaults with `helm show values` before
+upgrading. When installing from `charts/automation` in the source tree,
+supply the worker `image` and any required runner digest yourself.
 
-```dockerfile
-ARG UPKEEP_IMAGE
-FROM ${UPKEEP_IMAGE}
-COPY --chmod=755 cuenv /usr/local/bin/cuenv
-```
-
-Supply a pinned Upkeep image as `UPKEEP_IMAGE`. Verify the cuenv binary's
-provenance and scan the final image for fixable high and critical findings
-before publishing it. The CLI must support JSON task listing and affected
-task selection. Allow access to any required CUE modules or vendor them.
+For additional tools, extend the matching runner image and scan the result.
+Set `cuenvRunnerImage` to a digest such as
+`registry.example.org/service-preflight@sha256:<digest>`. A shared image
+setting only changes which image to use. A target-specific image also opts
+that target in unless it explicitly sets `cuenvPreflight: false`.
+Keep Node.js, `/opt/upkeep/cuenv-runner.js` and a compatible cuenv CLI
+in the image. Allow access to any required CUE modules or vendor them.
 Each check starts with a fresh home directory and no shared task cache.
 
 The worker sends regular tracked files from the base Git tree and the final

@@ -196,6 +196,72 @@ test "$(grep -Fc 'mountPath: /run/upkeep' "$tmp/cuenv.yaml")" -eq 2
 test "$(grep -Fc 'mountPath: /decisions' "$tmp/cuenv.yaml")" -eq 2
 test "$(grep -Fc 'mountPath: /run/cuenv' "$tmp/cuenv.yaml")" -eq 2
 
+# Only an actual, clean cuenv scan may make the runner available.
+mkdir "$tmp/mock"
+cat > "$tmp/mock/trivy" <<'TRIVY'
+#!/usr/bin/env bash
+set -eu
+while [[ $1 != --output ]]; do shift; done
+printf '%s\n' "$REPORT" > "$2"
+TRIVY
+chmod +x "$tmp/mock/trivy"
+check_scan() {
+  local rc=0
+  REPORT="$1" PATH="$tmp/mock:$PATH" ./scripts/scan-runner.sh "$runner" 2>"$tmp/scan.err" || rc=$?
+  test "$rc" -eq "$2"
+}
+binary='"Type":"gobinary","Target":"usr/local/bin/cuenv"'
+check_scan "{\"Results\":[{$binary}]}" 0
+check_scan "{\"Results\":[{$binary},{\"Vulnerabilities\":[{\"Severity\":\"HIGH\"}]}]}" 42
+if REPORT='{"Results":[]}' PATH="$tmp/mock:$PATH" ./scripts/scan-runner.sh "$runner" 2>"$tmp/scan.err"; then
+  echo "accepted a report missing the cuenv binary" >&2
+  exit 1
+fi
+grep -q 'Missing cuenv Go binary scan' "$tmp/scan.err"
+
+# The release package pins both images. A global switch should be sufficient
+# without exposing either the images or the opt-in flags to the coordinator.
+./scripts/package-automation.sh "$image" "$runner" "$tmp"
+packages=("$tmp"/upkeep-automation-*.tgz)
+chart=${packages[0]}
+render_runner() {
+  helm template demo "$chart" -f "$tmp/config.yaml" --set continuous=true "$@"
+}
+render_runner > "$tmp/disabled.yaml"
+if grep -q 'UPKEEP_CUENV_PREFLIGHT' "$tmp/disabled.yaml"; then exit 1; fi
+render_runner --set cuenvPreflight=true > "$tmp/all-runners.yaml"
+test "$(grep -Fc "image: \"$image\"" "$tmp/all-runners.yaml")" -eq 3
+test "$(grep -Fc "image: \"$runner\"" "$tmp/all-runners.yaml")" -eq 2
+test "$(grep -Fc 'name: UPKEEP_CUENV_PREFLIGHT' "$tmp/all-runners.yaml")" -eq 2
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/all-runners.yaml"
+render_runner --set 'cuenvPreflight=true,targets[0].cuenvPreflight=false' > "$tmp/optout.yaml"
+render_runner --set 'targets[1].cuenvPreflight=true' > "$tmp/optin.yaml"
+for manifest in "$tmp/optout.yaml" "$tmp/optin.yaml"; do
+  test "$(grep -Fc "image: \"$runner\"" "$manifest")" -eq 1
+  grep -Eq '^ +- name: cuenv-1$' "$manifest"
+  if grep -Eq '^ +- name: cuenv-0$' "$manifest"; then exit 1; fi
+done
+custom="registry.example.org/custom@sha256:$(printf '%064d' 3)"
+render_runner --set cuenvPreflight=true --set-string "targets[0].cuenvRunnerImage=$custom" > "$tmp/custom.yaml"
+test "$(grep -Fc "image: \"$custom\"" "$tmp/custom.yaml")" -eq 1
+test "$(grep -Fc "image: \"$runner\"" "$tmp/custom.yaml")" -eq 1
+if grep -Eq '"cuenv(Preflight|RunnerImage)"' "$tmp/custom.yaml"; then exit 1; fi
+for flags in 'cuenvPreflight=false' 'targets[0].cuenvPreflight=false' 'cuenvRunnerImage=latest'; do
+  if render_runner --set-string "$flags" >/dev/null 2>&1; then
+    echo "accepted invalid cuenv setting $flags" >&2
+    exit 1
+  fi
+done
+# A release without a clean runner still works with preflight off.
+./scripts/package-automation.sh "$image" "" "$tmp"
+render_runner > /dev/null
+if render_runner --set cuenvPreflight=true >/dev/null 2>&1; then
+  echo "accepted preflight with no available runner" >&2
+  exit 1
+fi
+render_runner --set cuenvPreflight=true --set-string "cuenvRunnerImage=$custom" > "$tmp/global-custom.yaml"
+test "$(grep -Fc "image: \"$custom\"" "$tmp/global-custom.yaml")" -eq 2
+
 # Simulate a worker restart in the same slot. The scheduler publishes
 # timestamps atomically as decimal bytes without a trailing newline.
 docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
