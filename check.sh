@@ -276,11 +276,37 @@ fi
 render_runner --set cuenvPreflight=true --set-string "cuenvRunnerImage=$custom" > "$tmp/global-custom.yaml"
 test "$(grep -Fc "image: \"$custom\"" "$tmp/global-custom.yaml")" -eq 2
 
+# Exercise coordinator startup and a quiet reconcile with an ephemeral App
+# identity. Keep the scan window in the future so no dispatch is needed.
+docker run --rm --read-only --network none --tmpfs /tmp:rw,mode=1777 \
+  --tmpfs /state:rw,mode=1777 --tmpfs /settings:rw,mode=1777 --tmpfs /run/app:rw,mode=1777 \
+  --cap-drop ALL --security-opt no-new-privileges -e UPKEEP_RECONCILE_HOOK=/tmp/hook \
+  --entrypoint bash upkeep:check -ec '
+  echo 1 > /run/app/app-id
+  echo fixture > /run/app/slug
+  openssl genrsa -traditional -out /run/app/private-key.pem 2048
+  echo "{\"targets\":[{\"repository\":\"example/service\"}]}" > /settings/config.json
+  echo "exit 0" > /tmp/hook
+  export UPKEEP_SCAN_MINUTE=$(( (10#$(date -u +%M) + 10) % 60 ))
+  upkeep run &
+  pid=$!
+  for _ in {1..50}; do
+    if upkeep ready 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  upkeep ready
+  kill -TERM "$pid"
+  wait "$pid"' | jq -se '
+  all(.[]; .component == "coordinator") and
+  (first | .msg == "started" and .targets == 1) and
+  any(.[]; .msg == "reconcile completed" and .status == "success" and .durationMs >= 0)'
+
 # Simulate a worker restart in the same slot. The scheduler publishes
 # timestamps atomically as decimal bytes without a trailing newline.
 docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
   --tmpfs /run/upkeep:rw,mode=1777 --tmpfs /decisions:rw,mode=1777 \
   --cap-drop ALL --security-opt no-new-privileges -e UPKEEP_PROPOSAL_HOOK=/tmp/hook \
+  -e UPKEEP_REPOSITORY=example/service \
   --entrypoint bash upkeep:check -ec '
   if upkeep ready 2>/dev/null; then exit 1; fi
   printf %s "$(date +%s)" > /tmp/reconciled
@@ -294,8 +320,11 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
     kill -TERM "$pid"
     wait "$pid"
   done
-  test "$(cat /tmp/result)" = scan
-  echo "Restart did not repeat the scan"'
+  test "$(cat /tmp/result)" = scan' | jq -se '
+  all(.[]; .component == "worker" and .repository == "example/service") and
+  ([.[].msg] == ["started","scan started","scan completed","started","scan skipped"]) and
+  (.[1].slot != null and .[1].slot == .[2].slot and .[2].slot == .[4].slot) and
+  .[2].status == "success" and .[2].durationMs >= 0 and .[4].reason == "already_claimed"'
 
 # A token refresh between scan slots only wakes queue maintenance.
 docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \

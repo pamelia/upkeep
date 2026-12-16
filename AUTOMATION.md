@@ -35,6 +35,19 @@ A restart skips a claimed slot, even if a scan was interrupted. The next
 hour retries normally. The scheduler only starts scans within five minutes
 of their due time. Changing the schedule requires a rollout.
 
+In continuous mode, each container writes a JSON startup record. The
+coordinator logs each two-minute reconciliation result and each hourly
+scan dispatch. Workers log scan starts, completions and skips. Match the
+`repository` and UTC `slot` across containers to follow a scan. A skip
+with reason `already_claimed` means a worker reserved the slot earlier,
+even if it stopped before finishing. The cuenv runner logs one result
+per preflight request (`ready`, `skip`, `failed` or `retry`) without task
+output or file contents. Completion records include `durationMs`.
+
+```sh
+kubectl logs -n upkeep deployment/upkeep --all-containers --prefix --since=1h
+```
+
 The pod shares a network namespace. The coordinator alone mounts the signing
 key, projected Kubernetes credentials and journal root. Each worker mounts
 a separate scratch space and one PVC subdirectory derived from the SHA-256 of

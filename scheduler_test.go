@@ -18,21 +18,21 @@ func TestSlotAndRestart(t *testing.T) {
 		t.Fatal("late scan")
 	}
 	dir := t.TempDir()
-	for _, want := range []bool{true, false} {
+	for _, want := range []string{"", "already_claimed"} {
 		if got, err := claim(dir, slot, now); err != nil || got != want {
 			t.Fatal(got, err)
 		}
 	}
-	if got, _ := claim(dir, slot+3600, now); got {
+	if got, _ := claim(dir, slot+3600, now); got != "outside_window" {
 		t.Fatal("future trigger")
 	}
-	if got, err := claim(dir, slot+3600, now.Add(time.Hour)); !got || err != nil {
+	if got, err := claim(dir, slot+3600, now.Add(time.Hour)); got != "" || err != nil {
 		t.Fatal(got, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "last-scan"), []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := claim(dir, slot, now); got || err == nil {
+	if _, err := claim(dir, slot, now); err == nil {
 		t.Fatal("corrupt claim")
 	}
 }
