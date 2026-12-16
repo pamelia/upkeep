@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0](https://github.com/pamelia/upkeep/compare/v1.3.0...v1.4.0) (2026-12-16)
+
+
+### Features
+
+* **automation:** run affected cuenv checks before publishing proposals ([716e72f](https://github.com/pamelia/upkeep/commit/716e72fda51a11b7f033c09c04f381ca21c7e37c))
+
+
+### Bug Fixes
+
+* **automation:** verify cuenv 0.91.0 runner dependency metadata ([74a8b1f](https://github.com/pamelia/upkeep/commit/74a8b1fa1f159817fc12147414369b8b4fdb21c2))
+
 ## [1.3.0](https://github.com/pamelia/upkeep/compare/v1.2.0...v1.3.0) (2026-12-16)
 
 
