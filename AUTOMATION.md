@@ -73,6 +73,112 @@ a full scheduled scan for each repository. To revert, stop the Deployment
 before restoring the previous CronJobs on the same journal. Never initialize
 a replacement journal in merge mode.
 
+## Optional cuenv preflight
+
+Continuous workers can run quick repository checks on proposed manifests
+and lockfiles before a branch is written. Start with `propose: false`.
+Use this only for repositories where you trust the code and dependencies
+to execute on the pod network. The required GitHub checks still run on
+every published proposal.
+
+Add a `preflight` label to existing tasks in the root `env.cue`. For example,
+this task checks whether the proposed lockfile still matches the manifest
+without installing dependencies or invoking package scripts.
+
+```cue
+tasks: checkLock: {
+    labels: ["preflight"]
+    inputs: ["package.json", "package-lock.json"]
+    command: "npm"
+    args: ["ci", "--dry-run", "--ignore-scripts", "--offline", "--no-audit", "--no-fund"]
+    hermetic: false
+}
+```
+
+On the base revision, Upkeep discovers tasks with `cuenv task --output json`.
+It selects all tasks labelled `preflight`, falling back to a single task or
+group named `preflight` when no task has the label. It never guesses from
+names such as `build`, `deploy` or `test`. A missing root `env.cue`, no matching
+tasks or no affected tasks leaves the existing checks in force.
+
+The runner stages the final proposed changes in a temporary Git repository
+and uses `cuenv task --label preflight --affected --from HEAD` or its named
+equivalent. cuenv selects tasks using their inputs and resolves dependencies.
+Keep the selected graph short and avoid deployment commands, service credentials
+and tasks that attempt to publish artifacts. Test the selection locally with
+the same command and `--dry-run` after staging a sample dependency change.
+
+### Runner setup
+
+Use the `upkeep-automation-<version>.tgz` chart attached to an Upkeep
+release. It pins the worker by digest. When the official runner passes
+the publication scan, the chart also pins `ghcr.io/pamelia/upkeep-runner`.
+The runner adds the checksum-verified Linux cuenv CLI to the same worker
+build, which includes Git, Node.js, npm, Go and GNU timeout.
+
+Preflight is off by default. To enable it for **all** repositories in
+an existing continuous installation, add this setting to your values.
+
+```yaml
+cuenvPreflight: true
+```
+
+For a mix of repositories, leave the shared setting off and opt in only
+the targets you trust. A target can also set `cuenvPreflight: false` to
+opt out of a shared default.
+
+```yaml
+enabled: true
+continuous: true
+journalClaim: upkeep-journal
+propose: false
+targets:
+  - repository: example/service
+    branch: main
+    namespace: gitops
+    source: service
+    cuenvPreflight: true
+```
+
+Trivy scans the entire runner image. Upkeep withholds the runner on fixable
+HIGH or CRITICAL findings or when Trivy cannot identify the cuenv binary's
+dependencies. This includes cuenv 0.90.0, whose Linux releases lack embedded
+Rust dependency metadata. Scanner errors fail the build. When the runner
+is withheld, the release chart works with preflight off. Enabling it
+without a pinned runner fails during Helm rendering. Check the packaged defaults with `helm show values` before
+upgrading. When installing from `charts/automation` in the source tree,
+supply the worker `image` and any required runner digest yourself.
+
+For additional tools, extend the matching runner image and scan the result.
+Set `cuenvRunnerImage` to a digest such as
+`registry.example.org/service-preflight@sha256:<digest>`. A shared image
+setting only changes which image to use. A target-specific image also opts
+that target in unless it explicitly sets `cuenvPreflight: false`.
+Keep Node.js, `/opt/upkeep/cuenv-runner.js` and a compatible cuenv CLI
+in the image. Allow access to any required CUE modules or vendor them.
+Each check starts with a fresh home directory and no shared task cache.
+
+The worker sends regular tracked files from the base Git tree and the final
+edits to a per-target runner over a Unix socket. The runner has its own
+scratch volume and no GitHub token, journal, Kubernetes API credentials or
+Docker socket. It shares the pod network. Restrict egress and never use this
+for untrusted code. Treat the runner image as trusted to read repository
+contents and to report the result.
+
+A failed check holds the whole batch. A timeout, missing runner, malformed
+project, symlink, submodule or unsupported snapshot also holds publication.
+Limits are 5,000 tracked files, 24 MiB for the base Git blob batch, 40 MiB
+for the encoded request, 45 seconds for task execution and 100 seconds for
+the request. Changes to CUE definitions, `cue.mod/` or `cuenv.lock` require
+manual review when a preflight task is selected.
+
+Preview reports `cuenv-failed` or `cuenv-retry` for blocked proposals.
+The worker records decision transitions without task output or repository
+contents. Both outcomes are checked again on the next proposal attempt.
+Existing npm, Go and failed-proposal checks run first. This hook applies to
+Renovate proposals and refreshes, including continuous previews. It does
+not change one-shot scans, repair commits or the promotion gate.
+
 ## Batch dependency updates
 
 Set `batchMode` in the automation chart. The global default is `individual`.

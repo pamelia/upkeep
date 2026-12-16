@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Bootstrap the same release locally and on hosted runners, without a global install.
 set -euo pipefail
-version=0.89.0
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) asset=linux-x64; sha=f5fa749f39d1da773adff50c2adb46a2f7cf6e7f092df21db0fee10e76eafa45 ;;
-  Linux-aarch64) asset=linux-arm64; sha=227e63eaf28ba0e245e1b1bf0a9a3279632926496f106ed6cdf733376cd70213 ;;
-  Darwin-arm64) asset=darwin-arm64; sha=e105a24b97d060cf0ade82024cb3e9dfc5d6039f551982a8ed5f9edf810b05e9 ;;
+version=0.90.0
+platform="$(uname -s)-$(uname -m)"
+# The integration fixture runs the Linux build even on a native Mac.
+if [[ ${1:-} == --linux-binary ]]; then platform="Linux-$(uname -m)"; fi
+case "$platform" in
+  Linux-x86_64) asset=linux-x64; sha=8717f1c49b1b988fe698feac5944c586f9b8000f4d2faa869852f989f012944c ;;
+  Linux-aarch64|Linux-arm64) asset=linux-arm64; sha=333fe2a36b160102f980656a2fe4b696dfbc7fb806664e752362fa9acc0f4ec9 ;;
+  Darwin-arm64) asset=darwin-arm64; sha=ea9623a1b8d8eff7ce7a2ccd34e350c624a8a9288b2dde4b16f03f56c5a3253e ;;
   *) echo "Unsupported cuenv platform" >&2; exit 1 ;;
 esac
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/cuenv-bin/$version"
@@ -22,5 +25,9 @@ if [[ ! -x "$bin" ]] || ! verify "$bin"; then
   verify "$tmp"
   chmod 755 "$tmp"
   mv -f "$tmp" "$bin"
+fi
+if [[ ${1:-} == --linux-binary ]]; then
+  echo "$bin"
+  exit 0
 fi
 exec "$bin" "$@"

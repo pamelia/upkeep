@@ -2,6 +2,7 @@
 // No credentials, source, error messages or registry payloads enter SQLite.
 const fs = require('node:fs');
 const preflight = require('./preflight.js');
+const cuenv = require('./cuenv.js');
 const {join, dirname, basename} = require('node:path');
 const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
@@ -220,7 +221,7 @@ function validate(manifest,lock) {
   } catch {return false;}
   finally {fs.rmSync(dir,{recursive:true,force:true});}
 }
-function permit(config) {
+function permit(config, reportCuenv) {
   const changes=config.updatedPackageFiles.concat(config.updatedArtifacts);
   let ok=!config.artifactErrors?.length;
   for (const [path,base] of manifests) {
@@ -235,12 +236,27 @@ function permit(config) {
         'lockfile','lockfile validation failed');
     }
   }
-  return ok && preflight.check(db,source,changes,(file,status,fingerprint)=>{
+  const permitted = ok && preflight.check(db,source,changes,(file,status,fingerprint)=>{
     const detail=status==='waiting'?'go mod tidy would change the proposed files':'Go preflight unavailable';
     for (const u of config.upgrades.filter(u=>u.packageFile===file)) {
       const name=u.depName,version=u.newVersion||u.newValue;
       remember({id:key(file,name,version),file,name,version,fingerprint},status,detail);
     }
   });
+  if (!permitted) return false;
+  const result = cuenv.check(source,changes);
+  if (result === 'skip') return true;
+  reportCuenv(result);
+  const detail = result === 'ready' ? 'cuenv preflight passed' :
+    result === 'failed' ? 'cuenv preflight failed' : 'cuenv preflight unavailable';
+  // A task failure may be transient. Retry next scan and keep cuenv outcomes
+  // separate from peer constraints and proven incompatibilities.
+  for (const u of config.upgrades) {
+    const file=u.packageFile, name=u.depName, version=u.newVersion||u.newValue;
+    if (!file || !name || !version) continue;
+    const id=hash(['cuenv',file,name,version]);
+    remember({id,file,name,version,fingerprint:id}, result==='ready'?'ready':'retry', detail);
+  }
+  return result === 'ready';
 }
 module.exports={open,plan,permit,peers,pins,wheel,validate,remember,recent,npmPlan,pythonPlan};

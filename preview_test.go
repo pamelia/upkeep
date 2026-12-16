@@ -47,3 +47,28 @@ func TestInvalidPreview(t *testing.T) {
 		t.Fatal("accepted write mode")
 	}
 }
+
+func TestCuenvPreview(t *testing.T) {
+	for _, result := range []string{"failed", "retry", "ready", "PRIVATE"} {
+		t.Run(result, func(t *testing.T) {
+			event := `{"msg":"Upkeep cuenv preflight","branchName":"mp/upkeep/group","cuenv":"` + result + `","output":"PRIVATE"}`
+			rows, summary, err := plans(strings.NewReader(inventoryEvent+event+commitEvent+finishedEvent), "example/service")
+			if result == "PRIVATE" {
+				if err == nil || rows != nil {
+					t.Fatal("accepted unexpected runner status")
+				}
+				return
+			}
+			if err != nil || len(rows) != 2 || rows[0].CI != "not-run" {
+				t.Fatalf("unexpected preview: %+v %v", rows, err)
+			}
+			if result == "ready" {
+				if summary.Proposed != 1 || rows[0].Reason != "" {
+					t.Fatal("passing preflight blocked the proposal")
+				}
+			} else if summary.Blocked != 1 || summary.Proposed != 0 || rows[0].Reason != "cuenv-"+result {
+				t.Fatalf("preflight block lost: %+v", summary)
+			}
+		})
+	}
+}

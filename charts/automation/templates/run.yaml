@@ -70,6 +70,7 @@ spec:
             - {name: auth-{{ $index }}, mountPath: /dispatch/{{ $index }}}
             {{- end }}
         {{- range $index, $target := .Values.targets }}
+        {{- $runner := include "upkeep.cuenvRunner" (dict "values" $.Values "target" $target) }}
         - name: propose-{{ $index }}
           image: {{ $.Values.image | quote }}
           args: ["worker"]
@@ -79,6 +80,9 @@ spec:
             - *write
             - *repair
             - {name: UPKEEP_CONTINUOUS, value: "true"}
+            {{- if $runner }}
+            - {name: UPKEEP_CUENV_PREFLIGHT, value: "true"}
+            {{- end }}
             - {name: UPKEEP_SOURCE, value: {{ $target.source | quote }}}
             - {name: UPKEEP_REPOSITORY, value: {{ $target.repository | quote }}}
             - {name: UPKEEP_BATCH_MODE, value: {{ default $.Values.batchMode $target.batchMode | quote }}}
@@ -93,6 +97,19 @@ spec:
             - {name: auth-{{ $index }}, mountPath: /run/upkeep, readOnly: true}
             - {name: scratch-{{ $index }}, mountPath: /tmp}
             - {name: journal, mountPath: /decisions, subPath: dependencies/{{ $target.repository | sha256sum }}}
+            {{- if $runner }}
+            - {name: cuenv-{{ $index }}, mountPath: /run/cuenv, readOnly: true}
+        - name: cuenv-{{ $index }}
+          image: {{ $runner | quote }}
+          command: ["node", "/opt/upkeep/cuenv-runner.js"]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext: *restricted
+          volumeMounts:
+            - {name: cuenv-{{ $index }}, mountPath: /run/cuenv}
+            - {name: cuenv-tmp-{{ $index }}, mountPath: /tmp}
+            {{- end }}
         {{- end }}
       volumes:
         - name: key
@@ -114,6 +131,12 @@ spec:
         {{- range $index, $target := .Values.targets }}
         - name: auth-{{ $index }}
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        {{- if include "upkeep.cuenvRunner" (dict "values" $.Values "target" $target) }}
+        - name: cuenv-{{ $index }}
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: cuenv-tmp-{{ $index }}
+          emptyDir: {sizeLimit: 1Gi}
+        {{- end }}
         - name: scratch-{{ $index }}
           emptyDir: {sizeLimit: 2Gi}
         {{- end }}

@@ -124,10 +124,15 @@ A failed Job retries once. Each source retains two successes and three failures.
 
 ## Development
 
-The repository wrapper downloads [cuenv](https://cuenv.dev/) 0.89.0 on Linux
+The repository wrapper downloads [cuenv](https://cuenv.dev/) 0.90.0 on Linux
 (x86-64 or arm64) and Apple silicon. It verifies the SHA-256 digest on each
-use. No global installation is needed. This is a development dependency only.
-Repositories managed by Upkeep need no cuenv configuration.
+use. No global installation is needed.
+
+The regular Upkeep image omits cuenv. With a release chart that includes
+the scanned runner digest, set `cuenvPreflight: true` to [check affected
+tasks before opening a PR](AUTOMATION.md#optional-cuenv-preflight).
+Enable it on individual trusted targets or across a continuous installation.
+Repositories that need extra tools can override the runner image.
 
 ```sh
 ./scripts/cuenv task fast    # Go vet, race tests and ShellCheck

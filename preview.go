@@ -93,10 +93,10 @@ func plans(input io.Reader, repo string) ([]*proposal, previewSummary, error) {
 	invalid := errors.New("incomplete or inconsistent Renovate preview")
 	for {
 		var event struct {
-			Msg, Branch, BranchName, Result string
-			Level                           int
-			Config                          json.RawMessage
-			Files                           []struct{ Path string }
+			Msg, Branch, BranchName, Result, Cuenv string
+			Level                                  int
+			Config                                 json.RawMessage
+			Files                                  []struct{ Path string }
 		}
 		err := dec.Decode(&event)
 		if errors.Is(err, io.EOF) {
@@ -129,6 +129,18 @@ func plans(input io.Reader, repo string) ([]*proposal, previewSummary, error) {
 			}
 		}
 		switch {
+		case event.Msg == "Upkeep cuenv preflight":
+			p := branches[event.BranchName]
+			if p == nil {
+				return nil, summary, invalid
+			}
+			switch event.Cuenv {
+			case "failed", "retry":
+				p.Status, p.Reason = "blocked", "cuenv-"+event.Cuenv
+			case "ready":
+			default:
+				return nil, summary, invalid
+			}
 		case strings.HasPrefix(event.Msg, "DRY-RUN: Would commit files to branch ") && len(event.Files) > 0:
 			p := branches[event.BranchName]
 			if p == nil || len(p.Files) != 0 {
@@ -201,6 +213,7 @@ func preview() error {
 		"PATH=" + os.Getenv("PATH"), "HOME=/tmp", "LOG_LEVEL=debug", "LOG_FORMAT=json",
 		"GOPROXY=https://proxy.golang.org", "UPKEEP_REPOSITORY=" + repo,
 		"UPKEEP_BATCH_MODE=" + os.Getenv("UPKEEP_BATCH_MODE"),
+		"UPKEEP_CUENV_PREFLIGHT=" + os.Getenv("UPKEEP_CUENV_PREFLIGHT"),
 		"UPKEEP_CONTINUOUS=" + os.Getenv("UPKEEP_CONTINUOUS"), "UPKEEP_PROPOSE=false", "RENOVATE_DRY_RUN=full", "RENOVATE_CONFIG_FILE=" + config,
 	}
 	pipe, err := cmd.StdoutPipe()

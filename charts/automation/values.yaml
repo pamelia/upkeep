@@ -13,6 +13,11 @@ notificationSecret: ""
 proposalSchedule: "37 * * * *"
 # An existing persistent volume claim with POSIX locks and atomic rename.
 journalClaim: ""
+# Only enable for trusted repositories. Each runner shares the pod network.
+# A target may override the flag or opt in with its own cuenvRunnerImage.
+cuenvPreflight: false
+# Release packages fill in the scanned runner digest when available.
+cuenvRunnerImage: ""
 targets: []
 # Opt into one Recreate Deployment in place of CronJobs.
 continuous: false
