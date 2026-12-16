@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0](https://github.com/pamelia/upkeep/compare/v1.2.0...v1.3.0) (2026-12-16)
+
+
+### Features
+
+* **automation:** check Go proposals and avoid repeating failed CI ([22545a6](https://github.com/pamelia/upkeep/commit/22545a62d2f59908a6cf86a8b39e0ecc6b9245bd))
+* **automation:** support configurable dependency batches ([2116894](https://github.com/pamelia/upkeep/commit/2116894b6b99230c096d1d971cbaec6aaee08ce3))
+
 ## [1.2.0](https://github.com/pamelia/upkeep/compare/v1.1.1...v1.2.0) (2026-12-15)
 
 
