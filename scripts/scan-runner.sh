@@ -6,15 +6,18 @@ report=$(mktemp)
 trap 'rm -f "$report"' EXIT
 trivy image --image-src docker --config '' --ignorefile '' --scanners vuln \
   --severity HIGH,CRITICAL --ignore-unfixed --no-progress --list-all-pkgs --format json --output "$report" "$runner"
-result=$(jq -er '
+version=$(./scripts/cuenv --pinned-version)
+result=$(jq -er --arg version "$version" '
+  def versioned($name):
+    any(.Packages[]?; .Name == $name and (.Version | type == "string" and length > 0));
   if (.Results | type) != "array" or (.Results | length) == 0 then
     error("Missing image scan results")
   elif any(.Results[]; (.Vulnerabilities | length) > 0) then "findings"
   elif any(.Results[];
     (.Target | test("^/?(usr/local/bin|opt/containerbase/bin)/cuenv$")) and
     ((.Type == "gobinary" and any(.Packages[]?; .Name == "stdlib")) or
-     (.Type == "rustbinary" and any(.Packages[]?; .Name == "rscue-evaluator")
-                            and any(.Packages[]?; .Name == "zip"))))
+     (.Type == "rustbinary" and any(.Packages[]?; .Name == "cuenv" and .Version == $version)
+                            and versioned("rscue-evaluator") and versioned("zip"))))
   then "covered"
   else "unverified" end' "$report")
 if [[ $result == unverified ]]; then
