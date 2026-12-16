@@ -1,47 +1,52 @@
 package cuenv
 
-type: "project"
+import "github.com/cuenv/cuenv/schema"
+
+schema.#Project
 name: "upkeep"
 
 let t = tasks
 
-// Use the checked-out tree, native Go cache and local Docker daemon.
+// Go and Docker use the host toolchain, module cache and daemon.
+#Host: schema.#Task & {hermetic: false}
+
 tasks: {
-	[string]: hermetic: false
-	vet: {
+	fast: schema.#TaskGroup & {
+		type: "group"
+		vet:  #Host & {command: "go", args: ["vet", "./..."]}
+		test: #Host & {command: "go", args: ["test", "-race", "./..."]}
+		lint: schema.#Task & {
+			let files = ["discover.sh", "check.sh", "scripts/cuenv", "scripts/check-discovery.sh"]
+			command: "shellcheck"
+			args:    files
+			inputs:  files
+			hermetic: passthrough: ["PATH"]
+			cache: mode:           "read-write"
+		}
+	}
+	binary: #Host & {
 		command: "go"
-		args:    ["vet", "./..."]
+		env:     {CGO_ENABLED: "0", GOOS: "linux"}
+		args:    ["build", "-trimpath", "-o", "upkeep", "."]
 	}
-	test: {
-		command: "go"
-		args:    ["test", "-race", "./..."]
+	build: #Host & {
+		command:   "docker"
+		args:      ["build", "--tag", "upkeep:check", "."]
+		dependsOn: [t.binary]
 	}
-	lint: {
-		command: "shellcheck"
-		args:    ["discover.sh", "check.sh", "scripts/cuenv", "scripts/check-discovery.sh"]
+	image: schema.#TaskGroup & {
+		type:        "group"
+		dependsOn:   [t.build]
+		integration: #Host & {command: "./check.sh"}
+		security: #Host & {
+			command: "trivy"
+			args: ["image", "--image-src", "docker", "--config", "", "--ignorefile", "", "--scanners", "vuln",
+				"--severity", "HIGH,CRITICAL", "--ignore-unfixed", "--no-progress", "--exit-code", "1", "upkeep:check"]
+		}
 	}
-	fast: {
-		command:   "true"
-		dependsOn: [t.vet, t.test, t.lint]
-	}
-	discover: command: "./scripts/check-discovery.sh"
-	build: {
-		command: "bash"
-		args:    ["-ec", "CGO_ENABLED=0 GOOS=linux go build -trimpath -o upkeep . && docker build --tag upkeep:check ."]
-	}
-	integration: {
-		command:   "./check.sh"
-		dependsOn: [t.build]
-	}
-	security: {
-		command: "trivy"
-		args: ["image", "--image-src", "docker", "--config", "", "--ignorefile", "", "--scanners", "vuln",
-			"--severity", "HIGH,CRITICAL", "--ignore-unfixed", "--no-progress", "--exit-code", "1", "upkeep:check"]
-		dependsOn: [t.build]
-	}
-	check: {
-		command:   "true"
-		dependsOn: [t.fast, t.discover, t.integration, t.security]
+	check: #Host & {
+		command:   "./scripts/check-discovery.sh"
+		dependsOn: [t.fast, t.image]
 	}
 }
 ci: pipelines: default: tasks: [t.check]

@@ -131,7 +131,7 @@ Repositories managed by Upkeep need no cuenv configuration.
 
 ```sh
 ./scripts/cuenv task fast    # Go vet, race tests and ShellCheck
-./scripts/cuenv task check   # Full upgrade-gate including Trivy
+./scripts/cuenv ci --all     # Same full upgrade-gate as GitHub Actions
 ```
 
 Install Go as specified in `go.mod` and ShellCheck for the fast suite.
@@ -139,11 +139,14 @@ The full suite also requires Docker, jq, Helm, kubeconform and Trivy.
 Run it from the repository root with a native Docker host. Discovery scans
 committed HEAD. The image build uses the working tree and writes `./upkeep`.
 Use `./scripts/cuenv task check --dry-run` to see the dependency graph.
-The security and integration tasks share a single Docker build.
+The typed tasks in [env.cue](env.cue) share one Docker build across
+integration and security checks. ShellCheck runs against declared inputs
+and can reuse local results. The Docker and vulnerability checks run fresh.
+The integration suite verifies a real Go version lookup and a two-source
+schedule. GitHub Actions provisions the runner and handles publication and
+releases separately with their own permissions.
 
-The integration check uses Docker, jq, Helm and kubeconform. It verifies a real
-Go version lookup and validates a two-source schedule. CI also scans the resulting
-image. The pinned Renovate image supplies Node.js without npm. The
+The pinned Renovate image supplies Node.js without npm. The
 Dockerfile copies npm from a pinned Node image to support lockfile updates.
 The npm, Yarn and node-gyp dependencies on tar 7 use Renovate's bundled
 tar 8 instead. npm reads package archives for bundled dependencies even
