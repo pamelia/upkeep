@@ -20,29 +20,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: |
-          go vet ./...
-          go test -race ./...
-          shellcheck discover.sh check.sh
-      - name: Discover this revision without network access in the scanner
-        run: |
-          ./discover.sh . | jq -e --arg sha "$(git rev-parse HEAD)" '
-            .revision == $sha and
-            any(.managers.gomod[].deps[]; .depName == "go") and
-            any(.managers["github-actions"][].deps[]; .depName == "actions/checkout")'
-      - name: Validate scheduled discovery with a synthetic Go module
+      - name: Install validation tools
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
-          CGO_ENABLED=0 go build -trimpath -o upkeep .
-          docker build --tag upkeep:check .
-          ./check.sh
-      - name: Reject fixable high and critical vulnerabilities in the scanner
-        run: |
           id=$(docker create aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36)
           docker cp "$id:/usr/local/bin/trivy" "$RUNNER_TEMP/trivy"
           docker rm "$id"
-          "$RUNNER_TEMP/trivy" image --image-src docker --config '' --ignorefile '' --scanners vuln \
-            --severity HIGH,CRITICAL --ignore-unfixed --no-progress --exit-code 1 upkeep:check
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Run all checks including discovery, integration and image security
+        run: ./scripts/cuenv task check
 
   publish:
     needs: upgrade-gate

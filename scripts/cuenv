@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Bootstrap the same release locally and on hosted runners, without a global install.
+set -euo pipefail
+version=0.89.0
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) asset=linux-x64; sha=f5fa749f39d1da773adff50c2adb46a2f7cf6e7f092df21db0fee10e76eafa45 ;;
+  Linux-aarch64) asset=linux-arm64; sha=227e63eaf28ba0e245e1b1bf0a9a3279632926496f106ed6cdf733376cd70213 ;;
+  Darwin-arm64) asset=darwin-arm64; sha=e105a24b97d060cf0ade82024cb3e9dfc5d6039f551982a8ed5f9edf810b05e9 ;;
+  *) echo "Unsupported cuenv platform" >&2; exit 1 ;;
+esac
+dir="${XDG_CACHE_HOME:-$HOME/.cache}/cuenv-bin/$version"
+bin="$dir/cuenv-$asset"
+verify() {
+  printf '%s  %s\n' "$sha" "$1" | shasum -a 256 -c - >/dev/null
+}
+if [[ ! -x "$bin" ]] || ! verify "$bin"; then
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/download.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+    "https://github.com/cuenv/cuenv/releases/download/$version/cuenv-$asset" -o "$tmp"
+  verify "$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$bin"
+fi
+exec "$bin" "$@"

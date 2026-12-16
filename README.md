@@ -124,11 +124,22 @@ A failed Job retries once. Each source retains two successes and three failures.
 
 ## Development
 
+The repository wrapper downloads [cuenv](https://cuenv.dev/) 0.89.0 on Linux
+(x86-64 or arm64) and Apple silicon. It verifies the SHA-256 digest on each
+use. No global installation is needed. This is a development dependency only.
+Repositories managed by Upkeep need no cuenv configuration.
+
 ```sh
-go vet ./...
-go test -race ./...
-shellcheck discover.sh check.sh
+./scripts/cuenv task fast    # Go vet, race tests and ShellCheck
+./scripts/cuenv task check   # Full upgrade-gate including Trivy
 ```
+
+Install Go as specified in `go.mod` and ShellCheck for the fast suite.
+The full suite also requires Docker, jq, Helm, kubeconform and Trivy.
+Run it from the repository root with a native Docker host. Discovery scans
+committed HEAD. The image build uses the working tree and writes `./upkeep`.
+Use `./scripts/cuenv task check --dry-run` to see the dependency graph.
+The security and integration tasks share a single Docker build.
 
 The integration check uses Docker, jq, Helm and kubeconform. It verifies a real
 Go version lookup and validates a two-source schedule. CI also scans the resulting
