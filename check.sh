@@ -210,14 +210,20 @@ check_scan() {
   REPORT="$1" PATH="$tmp/mock:$PATH" ./scripts/scan-runner.sh "$runner" 2>"$tmp/scan.err" || rc=$?
   test "$rc" -eq "$2"
 }
-binary='"Type":"gobinary","Target":"usr/local/bin/cuenv"'
+binary='"Type":"gobinary","Target":"usr/local/bin/cuenv","Packages":[{"Name":"stdlib"}]'
+rust='"Type":"rustbinary","Target":"opt/containerbase/bin/cuenv"'
+packages='"Packages":[{"Name":"rscue-evaluator"},{"Name":"zip"}]'
 check_scan "{\"Results\":[{$binary}]}" 0
+check_scan "{\"Results\":[{$rust,$packages}]}" 0
 check_scan "{\"Results\":[{$binary},{\"Vulnerabilities\":[{\"Severity\":\"HIGH\"}]}]}" 42
-if REPORT='{"Results":[]}' PATH="$tmp/mock:$PATH" ./scripts/scan-runner.sh "$runner" 2>"$tmp/scan.err"; then
-  echo "accepted a report missing the cuenv binary" >&2
-  exit 1
-fi
-grep -q 'Missing cuenv Go binary scan' "$tmp/scan.err"
+check_scan "{\"Results\":[{$rust,$packages,\"Vulnerabilities\":[{\"Severity\":\"CRITICAL\"}]}]}" 42
+check_scan "{\"Results\":[{$rust}]}" 43
+check_scan "{\"Results\":[{$rust,\"Packages\":[{\"Name\":\"zip\"}]}]}" 43
+check_scan '{"Results":[{"Type":"gobinary","Target":"usr/local/bin/cuenv"}]}' 43
+check_scan '{"Results":[{"Type":"gobinary","Target":"usr/local/bin/upkeep","Packages":[{"Name":"stdlib"}]}]}' 43
+grep -q 'Missing cuenv binary dependency coverage' "$tmp/scan.err"
+check_scan '{"Results":[]}' 5
+check_scan '{}' 5
 
 # The release package pins both images. A global switch should be sufficient
 # without exposing either the images or the opt-in flags to the coordinator.

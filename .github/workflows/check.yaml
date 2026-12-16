@@ -68,9 +68,13 @@ jobs:
             echo "clean=true" >> "$GITHUB_OUTPUT"
           else
             rc=$?
-            if [[ "$rc" != 42 ]]; then exit "$rc"; fi
-            echo "::warning::Runner publication blocked by fixable HIGH or CRITICAL findings"
-            echo "Runner withheld after Trivy findings. No default runner in this chart." >> "$GITHUB_STEP_SUMMARY"
+            case "$rc" in
+              42) reason="fixable HIGH or CRITICAL findings" ;;
+              43) reason="missing cuenv binary dependency coverage" ;;
+              *) exit "$rc" ;;
+            esac
+            echo "::warning::Runner publication blocked by $reason"
+            echo "Runner withheld due to $reason. No default runner in this chart." >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

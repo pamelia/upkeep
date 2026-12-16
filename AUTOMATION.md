@@ -140,10 +140,12 @@ targets:
     cuenvPreflight: true
 ```
 
-Trivy scans the entire runner image. Fixable HIGH or CRITICAL findings
-withhold the runner from publication. The release chart then works with
-preflight off. Enabling it without a pinned runner fails during Helm
-rendering. Check the packaged defaults with `helm show values` before
+Trivy scans the entire runner image. Upkeep withholds the runner on fixable
+HIGH or CRITICAL findings or when Trivy cannot identify the cuenv binary's
+dependencies. This includes cuenv 0.90.0, whose Linux releases lack embedded
+Rust dependency metadata. Scanner errors fail the build. When the runner
+is withheld, the release chart works with preflight off. Enabling it
+without a pinned runner fails during Helm rendering. Check the packaged defaults with `helm show values` before
 upgrading. When installing from `charts/automation` in the source tree,
 supply the worker `image` and any required runner digest yourself.
 
