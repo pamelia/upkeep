@@ -212,11 +212,19 @@ check_scan() {
 }
 binary='"Type":"gobinary","Target":"usr/local/bin/cuenv","Packages":[{"Name":"stdlib"}]'
 rust='"Type":"rustbinary","Target":"opt/containerbase/bin/cuenv"'
-packages='"Packages":[{"Name":"rscue-evaluator"},{"Name":"zip"}]'
+root=$(jq -nc --arg v "$(./scripts/cuenv --pinned-version)" '{Name:"cuenv",Version:$v}')
+evaluator='{"Name":"rscue-evaluator","Version":"0.18.0"}'
+zip='{"Name":"zip","Version":"9.8.2"}'
+packages="\"Packages\":[$root,$evaluator,$zip]"
 check_scan "{\"Results\":[{$binary}]}" 0
 check_scan "{\"Results\":[{$rust,$packages}]}" 0
 check_scan "{\"Results\":[{$binary},{\"Vulnerabilities\":[{\"Severity\":\"HIGH\"}]}]}" 42
 check_scan "{\"Results\":[{$rust,$packages,\"Vulnerabilities\":[{\"Severity\":\"CRITICAL\"}]}]}" 42
+check_scan "{\"Results\":[{$rust,\"Packages\":[$evaluator,$zip]}]}" 43
+check_scan "{\"Results\":[{$rust,\"Packages\":[{\"Name\":\"cuenv\",\"Version\":\"0.0.0\"},$evaluator,$zip]}]}" 43
+check_scan "{\"Results\":[{$rust,\"Packages\":[$root,$evaluator]}]}" 43
+check_scan "{\"Results\":[{$rust,\"Packages\":[$root,$zip]}]}" 43
+check_scan "{\"Results\":[{$rust,\"Packages\":[$root,$evaluator,{\"Name\":\"zip\"}]}]}" 43
 check_scan "{\"Results\":[{$rust}]}" 43
 check_scan "{\"Results\":[{$rust,\"Packages\":[{\"Name\":\"zip\"}]}]}" 43
 check_scan '{"Results":[{"Type":"gobinary","Target":"usr/local/bin/cuenv"}]}' 43
