@@ -34,6 +34,11 @@ assert.equal(check(source,changes),'skip');
 process.env.UPKEEP_CUENV_PREFLIGHT='true';
 fs.writeFileSync(root+'/verify',`#!/bin/bash
 set -eu
+# Model an extracted CUE module even when this test runs offline.
+mkdir -p "$HOME/.cache/cue/mod/extract/example/schema"
+touch "$HOME/.cache/cue/mod/extract/example/schema/task.cue"
+chmod -R a-w "$HOME/.cache/cue/mod/extract"
+ln -s /usr/bin "$HOME/cache-link"
 test "$(cat manifest)" = new
 test "$(cat lock)" = generated
 test ! -e removed

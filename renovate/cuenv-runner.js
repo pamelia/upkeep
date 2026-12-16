@@ -6,6 +6,15 @@ const {join, dirname} = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {socket, limit} = require('./cuenv.js');
 
+function cleanup(home) {
+  // CUE extracts imported modules into read-only directories. Restore owner
+  // write access to directories only, without traversing task-created links.
+  execFileSync('/usr/bin/find', ['-P', home, '-type', 'd', '!', '-perm', '-u+w',
+    '-execdir', '/usr/bin/chmod', 'u+w', '--', '{}', '+'],
+    {env:{PATH:'/usr/bin:/bin'}, stdio:'ignore', timeout:5000});
+  fs.rmSync(home,{recursive:true,force:true});
+}
+
 function validate({files, edits}) {
   const home = fs.mkdtempSync('/tmp/upkeep-cuenv-');
   const cwd = join(home, 'repo');
@@ -57,7 +66,7 @@ function validate({files, edits}) {
     try { run(45,affected); }
     catch (err) { return [2,3].includes(err.status) ? 'failed' : 'retry'; }
     return 'ready';
-  } finally { fs.rmSync(home,{recursive:true,force:true}); }
+  } finally { cleanup(home); }
 }
 
 fs.rmSync(socket,{force:true});
