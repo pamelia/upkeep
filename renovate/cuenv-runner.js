@@ -69,8 +69,15 @@ function validate({files, edits}) {
   } finally { cleanup(home); }
 }
 
+function log(msg, fields) {
+  console.log(JSON.stringify({time:new Date().toISOString(), level:'INFO', msg,
+    component:'cuenv', repository:process.env.UPKEEP_REPOSITORY, ...fields}));
+}
+
 fs.rmSync(socket,{force:true});
 http.createServer({requestTimeout:10000}, async (req,res) => {
+  const start = performance.now();
+  let status = 'retry';
   try {
     if (req.method !== 'POST' || req.url !== '/check' || !(Number(req.headers['content-length']) <= limit)) {
       res.writeHead(400).end();
@@ -78,6 +85,8 @@ http.createServer({requestTimeout:10000}, async (req,res) => {
     }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    res.end(validate(JSON.parse(Buffer.concat(chunks))));
-  } catch { res.end('retry'); }
-}).listen(socket);
+    status = validate(JSON.parse(Buffer.concat(chunks)));
+  } catch { /* Never log request data, task output or exception text. */ }
+  log('preflight completed', {status, durationMs:Math.round(performance.now()-start)});
+  res.end(status);
+}).listen(socket, () => log('started'));

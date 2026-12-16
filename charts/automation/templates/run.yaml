@@ -102,6 +102,8 @@ spec:
         - name: cuenv-{{ $index }}
           image: {{ $runner | quote }}
           command: ["node", "/opt/upkeep/cuenv-runner.js"]
+          env:
+            - {name: UPKEEP_REPOSITORY, value: {{ $target.repository | quote }}}
           resources:
             requests: {cpu: 50m, memory: 128Mi}
             limits: {cpu: "1", memory: 1Gi}

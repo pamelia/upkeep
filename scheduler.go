@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -31,6 +32,15 @@ func bounded(parent context.Context, limit time.Duration, name string, args ...s
 	return cmd.Run()
 }
 
+func logCompletion(logger *slog.Logger, message string, start time.Time, err error) {
+	ms := time.Since(start).Milliseconds()
+	if err != nil {
+		logger.Error(message, "status", "failed", "durationMs", ms, "error", err)
+		return
+	}
+	logger.Info(message, "status", "success", "durationMs", ms)
+}
+
 func service(mode string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -42,8 +52,9 @@ func service(mode string) error {
 		}
 		return nil
 	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if mode == "worker" {
-		return worker(ctx)
+		return worker(ctx, logger.With("component", "worker", "repository", os.Getenv("UPKEEP_REPOSITORY")))
 	}
 	data, err := os.ReadFile(settings)
 	if err != nil {
@@ -68,6 +79,8 @@ func service(mode string) error {
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errors.New("scheduler already active")
 	}
+	logger = logger.With("component", "coordinator")
+	logger.Info("started", "targets", len(cfg.Targets), "scanMinuteUTC", minute)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -82,11 +95,12 @@ func service(mode string) error {
 			if hook := os.Getenv("UPKEEP_RECONCILE_HOOK"); hook != "" {
 				name, args = "/bin/bash", append([]string{hook}, args...)
 			}
-			if err := bounded(ctx, 110*time.Second, name, args...); err != nil {
-				fmt.Fprintln(os.Stderr, "reconcile failed:", err)
-			} else if err := publish("/tmp/reconciled", strconv.FormatInt(time.Now().Unix(), 10)); err != nil {
-				fmt.Fprintln(os.Stderr, "heartbeat failed:", err)
+			start := time.Now()
+			err := bounded(ctx, 110*time.Second, name, args...)
+			if err == nil {
+				err = publish("/tmp/reconciled", strconv.FormatInt(time.Now().Unix(), 10))
 			}
+			logCompletion(logger, "reconcile completed", start, err)
 		})
 	}()
 	last := make([]int64, len(cfg.Targets))
@@ -101,12 +115,13 @@ func service(mode string) error {
 			}
 			dir := fmt.Sprintf("/dispatch/%d", i)
 			if err := dispatch(ctx, dir, t.Repository, slot, scan); err != nil {
-				fmt.Fprintln(os.Stderr, "dispatch failed for", t.Repository, err)
+				logger.Error("dispatch failed", "repository", t.Repository, "error", err)
 				continue
 			}
 			renewed[i] = now
 			if scan {
 				last[i] = slot
+				logger.Info("scan dispatched", "repository", t.Repository, "slot", time.Unix(slot, 0).UTC())
 			}
 		}
 	})
@@ -165,29 +180,33 @@ func dispatch(parent context.Context, dir, repo string, slot int64, scan bool) e
 	return publish(filepath.Join(dir, "slot"), strconv.FormatInt(slot, 10))
 }
 
-func claim(dir string, slot int64, now time.Time) (bool, error) {
+// claim returns a skip reason, or an empty string on successful reservation.
+func claim(dir string, slot int64, now time.Time) (string, error) {
 	age := now.Sub(time.Unix(slot, 0))
 	if age < 0 || age >= 5*time.Minute {
-		return false, nil
+		return "outside_window", nil
 	}
 	path := filepath.Join(dir, "last-scan")
 	prev, err := os.ReadFile(path)
 	if err == nil {
 		n, e := strconv.ParseInt(string(prev), 10, 64)
-		if e != nil || n >= slot {
-			return false, e
+		if e != nil {
+			return "", e
+		}
+		if n >= slot {
+			return "already_claimed", nil
 		}
 	} else if !os.IsNotExist(err) {
-		return false, err
+		return "", err
 	}
-	err = publish(path, strconv.FormatInt(slot, 10))
-	return err == nil, err
+	return "", publish(path, strconv.FormatInt(slot, 10))
 }
 
-func worker(ctx context.Context) error {
+func worker(ctx context.Context, logger *slog.Logger) error {
 	var seen string
 	var lastQueue int64
 	queue := os.Getenv("UPKEEP_QUEUE")
+	logger.Info("started", "queue", queue, "propose", os.Getenv("UPKEEP_PROPOSE") == "true")
 	every(ctx, 3*time.Second, func(now time.Time) {
 		data, err := os.ReadFile("/run/upkeep/slot")
 		if os.IsNotExist(err) || (err == nil && string(data) == seen) {
@@ -204,28 +223,31 @@ func worker(ctx context.Context) error {
 					name, args = "/bin/bash", []string{hook}
 				}
 				if err := bounded(ctx, 4*time.Minute, name, args...); err != nil {
-					fmt.Fprintln(os.Stderr, "queue maintenance failed:", err)
+					logger.Error("queue maintenance failed", "error", err)
 				}
 			}
 			return
 		}
 		slot, e := strconv.ParseInt(string(data), 10, 64)
 		if err != nil || e != nil {
-			fmt.Fprintln(os.Stderr, "invalid scan trigger")
+			logger.Error("invalid scan trigger")
 			return
 		}
-		ok, err := claim("/decisions", slot, now)
+		scan := logger.With("slot", time.Unix(slot, 0).UTC())
+		reason, err := claim("/decisions", slot, now)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "scan reservation failed:", err)
+			scan.Error("scan reservation failed", "error", err)
 			return
 		}
 		seen = string(data)
-		if !ok {
+		if reason != "" {
+			scan.Info("scan skipped", "reason", reason)
 			return
 		}
-		if err = scanWorker(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "scan failed:", err)
-		}
+		scan.Info("scan started")
+		start := time.Now()
+		err = scanWorker(ctx)
+		logCompletion(scan, "scan completed", start, err)
 	})
 	return nil
 }
