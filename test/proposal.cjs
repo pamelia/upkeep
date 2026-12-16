@@ -15,7 +15,23 @@ process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
 const held = process.env.FIXTURE === 'go-held';
-const go = held || process.env.FIXTURE === 'go';
+const cuenv = process.env.FIXTURE.startsWith('cuenv-');
+const go = held || cuenv || process.env.FIXTURE === 'go';
+if (cuenv) {
+  fs.mkdirSync('cue.mod');
+  fs.writeFileSync('cue.mod/module.cue','module: "example.com/fixture@v0"\nlanguage: version: "v0.18.0"\n');
+  const expected = process.env.FIXTURE === 'cuenv-pass' ? '1.27.5' : '1.27.4';
+  fs.writeFileSync('env.cue',`package cuenv
+name: "fixture"
+tasks: preflight: {
+  inputs: ["go.mod"]
+  command: "grep"
+  args: ["-F", "go ${expected}", "go.mod"]
+  hermetic: false
+}
+`);
+  git('add', 'env.cue', 'cue.mod');
+}
 const refresh = process.env.FIXTURE === 'refresh';
 const blocked = process.env.FIXTURE === 'blocked';
 const batch = ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
@@ -190,6 +206,26 @@ server.listen(8899, '127.0.0.1', async () => {
     }});
     assert.deepEqual(forbidden, []);
     assert.equal(git('rev-parse', 'main'), sha);
+    if (cuenv) {
+      const decisions = fs.readFileSync('/tmp/decisions.jsonl','utf8');
+      if (process.env.FIXTURE === 'cuenv-pass') {
+        assert.match(decisions,/cuenv preflight passed/);
+      } else {
+        assert.match(decisions,process.env.FIXTURE === 'cuenv-unavailable' ?
+          /cuenv preflight unavailable/ : /cuenv preflight failed/);
+        assert.deepEqual(pulls, []);
+        assert.deepEqual(writes, []);
+        assert.equal(git('rev-list','--all','--not','main'), '');
+        if (preview) {
+          const [plan, summary] = stdout.trim().split('\n').map(line => JSON.parse(line));
+          assert.equal(plan.reason,'cuenv-failed');
+          assert.equal(summary.blocked,1);
+          assert.equal(summary.wouldPropose,0);
+        }
+        console.log('Held fixture proposal before publication:', process.env.FIXTURE);
+        return;
+      }
+    }
     if (process.env.UPKEEP_PROPOSE !== 'true') {
       assert.deepEqual(writes, []);
       const [plan, summary] = stdout.trim().split('\n').map(line => JSON.parse(line));

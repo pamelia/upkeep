@@ -13,6 +13,8 @@ notificationSecret: ""
 proposalSchedule: "37 * * * *"
 # An existing persistent volume claim with POSIX locks and atomic rename.
 journalClaim: ""
+# Optional per trusted target in continuous mode: cuenvRunnerImage: registry.example/runner@sha256:...
+# This allows repository code to run in a separate container on the pod network.
 targets: []
 # Opt into one Recreate Deployment in place of CronJobs.
 continuous: false

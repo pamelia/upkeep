@@ -158,6 +158,7 @@ docker run --rm --read-only --network none --cap-drop ALL \
 docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
   --security-opt no-new-privileges -v "$PWD/test/preflight.cjs:/test.cjs:ro" \
   --entrypoint node upkeep:check /test.cjs
+bash test/cuenv.sh
 for flags in 'queueMode=apply' 'continuous=true,queueMode=bad' 'continuous=true,queueMode=apply,propose=false' \
   'continuous=true,queueMode=apply,targets[0].observeOnly=true'; do
   if helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" --set "$flags" >/dev/null 2>&1; then
@@ -178,6 +179,22 @@ test "$(grep -Fc 'args: ["worker"]' "$tmp/run.yaml")" -eq 2
 test "$(grep -Fc 'mountPath: /run/app' "$tmp/run.yaml")" -eq 1
 test "$(grep -Fc 'mountPath: /var/run/secrets/kubernetes.io/serviceaccount' "$tmp/run.yaml")" -eq 1
 kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/run.yaml"
+
+runner="registry.example.org/runner@sha256:$(printf '%064d' 2)"
+for flags in "targets[0].cuenvRunnerImage=$runner" 'continuous=true,targets[0].cuenvRunnerImage=latest'; do
+  if helm template demo charts/automation -f "$tmp/config.yaml" --set-string "image=$image" --set "$flags" >/dev/null 2>&1; then
+    echo "accepted invalid cuenv runner configuration" >&2
+    exit 1
+  fi
+done
+helm template demo charts/automation -f "$tmp/config.yaml" --set continuous=true \
+  --set-string "image=$image,targets[0].cuenvRunnerImage=$runner" > "$tmp/cuenv.yaml"
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/cuenv.yaml"
+test "$(grep -Fc 'name: UPKEEP_CUENV_PREFLIGHT' "$tmp/cuenv.yaml")" -eq 1
+test "$(grep -Fc "$runner" "$tmp/cuenv.yaml")" -eq 1
+test "$(grep -Fc 'mountPath: /run/upkeep' "$tmp/cuenv.yaml")" -eq 2
+test "$(grep -Fc 'mountPath: /decisions' "$tmp/cuenv.yaml")" -eq 2
+test "$(grep -Fc 'mountPath: /run/cuenv' "$tmp/cuenv.yaml")" -eq 2
 
 # Simulate a worker restart in the same slot. The scheduler publishes
 # timestamps atomically as decimal bytes without a trailing newline.

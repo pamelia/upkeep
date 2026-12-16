@@ -16,8 +16,12 @@
 {{- $legacy := false }}
 {{- range .Values.targets }}
 {{- if and (hasKey . "batchMode") (not (has .batchMode $modes)) }}{{ fail "invalid target batchMode" }}{{ end }}
+{{- if hasKey . "cuenvRunnerImage" }}
+{{- if not $.Values.continuous }}{{ fail "cuenv preflight requires continuous mode" }}{{ end }}
+{{- if not (regexMatch "^[^ ]+@sha256:[a-f0-9]{64}$" .cuenvRunnerImage) }}{{ fail "pin the cuenv runner image by digest" }}{{ end }}
+{{- end }}
 {{- /* Proposal preferences are not part of an in-flight deployment's identity. */}}
-{{- $targets = append $targets (omit . "batchMode") }}
+{{- $targets = append $targets (omit . "batchMode" "cuenvRunnerImage") }}
 {{- if and (eq $.Values.queueMode "apply") (or .observeOnly .onlyPR) }}{{ fail "queue writes require unrestricted targets" }}{{ end }}
 {{- if and $.Values.independentQueues (not .deliveries) }}{{ fail "independent queues require mapped deliveries" }}{{ end }}
 {{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
