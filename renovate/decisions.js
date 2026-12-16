@@ -1,6 +1,7 @@
 // Loaded only by the continuous worker in the pinned Renovate image.
 // No credentials, source, error messages or registry payloads enter SQLite.
 const fs = require('node:fs');
+const preflight = require('./preflight.js');
 const {join, dirname, basename} = require('node:path');
 const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
@@ -10,10 +11,11 @@ const hash = value => createHash('sha256').update(JSON.stringify(value)).digest(
 const cache = new Map();
 const manifests = new Map();
 const key = (file, name, version) => hash([file, name, version]);
-let db;
+let db, source;
 
 function open(path) {
   db = new DatabaseSync(path);
+  preflight.init(db);
   db.exec(`CREATE TABLE IF NOT EXISTS decisions(
     id TEXT PRIMARY KEY, file TEXT, package TEXT, target TEXT, fingerprint TEXT,
     status TEXT, detail TEXT, checked INTEGER);
@@ -192,7 +194,8 @@ async function pythonPlan(file,read) {
   }
 }
 
-async function plan(config,files,read) {
+async function plan(config,files,read,root,revision,cacheDir) {
+  source=preflight.checkout(root,revision,cacheDir);
   open('/decisions/upkeep.db');
   for (const file of files.npm||[]) await npmPlan(config,file,read);
   for (const file of files.dockerfile||[]) await pythonPlan(file,read);
@@ -232,6 +235,12 @@ function permit(config) {
         'lockfile','lockfile validation failed');
     }
   }
-  return ok;
+  return ok && preflight.check(db,source,changes,(file,status,fingerprint)=>{
+    const detail=status==='waiting'?'go mod tidy would change the proposed files':'Go preflight unavailable';
+    for (const u of config.upgrades.filter(u=>u.packageFile===file)) {
+      const name=u.depName,version=u.newVersion||u.newValue;
+      remember({id:key(file,name,version),file,name,version,fingerprint},status,detail);
+    }
+  });
 }
 module.exports={open,plan,permit,peers,pins,wheel,validate,remember,recent,npmPlan,pythonPlan};

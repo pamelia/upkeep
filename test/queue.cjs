@@ -31,13 +31,14 @@ for (const edit of [{draft:true},{commits:2},{labels:['hold']},{assignees:[{}]},
 async function scenario(mode) {
   const db=q.store(':memory:'), writes=[],statuses=[];
   const defer=mode==='defer';
-  const refresh=mode==='refresh';
+  const refresh=mode==='refresh'||mode==='docs'||mode==='green';
   const filename=defer?changes.file:'go.mod';
   if(defer) {
     db.exec("CREATE TABLE decisions AS SELECT 1 id,'waiting' status,'fp' fingerprint,unixepoch() checked");
     db.exec("CREATE TABLE blocked_inputs(id,package,file,requested,manifest,lockfile,fingerprint)");
     db.prepare("INSERT INTO blocked_inputs VALUES(1,?,?,?,?,?,'fp')").run(...Object.values(evidence));
   }
+  if(mode==='green') db.prepare('INSERT INTO failed_proposals VALUES(?,?,?)').run(head,'inputs','proposal');
   let reads=0;
   async function request(url,method='GET',body) {
     if(method==='PATCH') {
@@ -57,9 +58,14 @@ async function scenario(mode) {
       if (++reads>1 && mode==='race') return {...pr,head:{...pr.head,sha:parent}};
       return {...pr,mergeable:!refresh};
     }
-    if(url.includes('/check-runs')) return {total_count:1,check_runs:[{head_sha:head,app:{id:15368},status:'completed',name:'upgrade-gate',conclusion:'failure'}]};
+    if(url.includes('/check-runs')) return {total_count:1,check_runs:[{head_sha:head,app:{id:15368},status:'completed',name:'upgrade-gate',conclusion:mode==='green'?'success':'failure'}]};
     if(url.endsWith('/commits/'+head)) return {sha:head,commit:{verification:{verified:mode!=='unsigned'}},
-      author:pr.user,parents:[{sha:parent}],files:[{status:'modified',filename}]};
+      author:pr.user,parents:[{sha:parent}],files:[{status:'modified',filename,sha:head}]};
+    if(url.includes('/git/trees/')) {
+      const current=url.includes(revision);
+      return {truncated:false,tree:[{type:'blob',path:filename,sha:current&&mode==='refresh'?revision:parent},
+        {type:'blob',path:'docs/README.md',sha:current?revision:parent}]};
+    }
     assert(url.includes('/contents/'));
     const data=defer?url.includes('package-lock')?lock:url.endsWith(head)?proposed:original:
       url.endsWith(parent)?mod.before:url.endsWith(head)?mod.after:refresh?mod.before:mod.current;
@@ -70,17 +76,20 @@ async function scenario(mode) {
   if(mode==='merged') await assert.rejects(q.run(opts),/changed during close/);
   else await q.run(opts);
   if(refresh) await q.run(opts);
+  const recorded=!!db.prepare('SELECT 1 FROM failed_proposals WHERE head=?').get(head);
+  assert.equal(recorded,mode==='docs'||mode==='refresh',mode);
   db.close();
   switch(mode){
     case 'close': return assert.deepEqual(writes,[{state:'closed'},'delete']);
     case 'merged': return assert.deepEqual(writes,[{state:'closed'}]);
     case 'defer': return assert.deepEqual(writes,[{state:'closed',title:'chore(deps): defer incompatible upgrade #1'},'delete']);
+    case 'green':
     case 'refresh': return assert.deepEqual(writes,['refresh']);
     case 'preview': assert.deepEqual(statuses,['preview superseded']); break;
   }
   assert.deepEqual(writes,[]);
 }
 (async()=>{
-  for (const mode of ['close','defer','preview','refresh','unsigned','race','merged']) await scenario(mode);
+  for (const mode of ['close','defer','preview','refresh','green','docs','unsigned','race','merged']) await scenario(mode);
   console.log('Verified dependency evidence, guarded cleanup, preview, races and bounded refresh');
 })().catch(err=>{console.error(err);process.exitCode=1;});

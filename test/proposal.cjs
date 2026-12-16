@@ -14,7 +14,8 @@ git('init', '-q', '-b', 'main', 'source');
 process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
-const go = process.env.FIXTURE === 'go';
+const held = process.env.FIXTURE === 'go-held';
+const go = held || process.env.FIXTURE === 'go';
 const refresh = process.env.FIXTURE === 'refresh';
 const blocked = process.env.FIXTURE === 'blocked';
 const batch = ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
@@ -160,6 +161,19 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(8899, '127.0.0.1', async () => {
   try {
+    if (held) {
+      // Seed a previous worker's verified failure. The original PR can be
+      // closed and main can have unrelated commits by the next hourly run.
+      const q = require('/opt/upkeep/queue.js');
+      const p = require('/opt/upkeep/preflight.js');
+      const db=q.store('/decisions/upkeep.db');
+      const tree=['go.mod','service.go'].map(path=>({path,type:'blob',sha:git('rev-parse',sha+':'+path)}));
+      const parent='d'.repeat(40);
+      const commit={sha:'f'.repeat(40),parents:[{sha:parent}],files:[
+        {filename:'go.mod',sha:p.blob('module example.org/service\n\ngo 1.27.5\n')}]};
+      await p.failed(db,async()=>({tree,truncated:false}),'',commit,parent);
+      db.close();
+    }
     fs.writeFileSync('/tmp/config.js', `
       const config = require('/opt/upkeep/propose.js');
       config.customDatasources.goReleases.defaultRegistryUrlTemplate = 'http://127.0.0.1:8899/go/releases';
@@ -169,7 +183,7 @@ server.listen(8899, '127.0.0.1', async () => {
       };`);
     const preview = process.env.UPKEEP_PROPOSE !== 'true';
     const {stdout} = await promisify(execFile)(preview ? 'upkeep' : 'renovate', preview ? ['preview'] : [], {timeout: 45000, env: {
-      ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh),
+      ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh || go),
       UPKEEP_BATCH_MODE: batch ? (all ? 'all' : 'per-manifest') : 'individual',
       ...(refresh ? {UPKEEP_QUEUE:'apply', UPKEEP_REFRESH_BRANCH:'mp/upkeep/test-dep-1.x',
         UPKEEP_REFRESH_HEAD:sha, UPKEEP_REFRESH_PR:'7', UPKEEP_REFRESH_PATHS:'["package.json","package-lock.json"]'} : {}), RENOVATE_CONFIG_FILE: '/tmp/config.js',
@@ -197,6 +211,13 @@ server.listen(8899, '127.0.0.1', async () => {
       assert.deepEqual(writes, []);
       assert.equal(git('rev-list','--all','--not','main'), '');
       console.log('Missing refresh target cannot create a PR or branch');
+      return;
+    }
+    if (held) {
+      assert.deepEqual(pulls, []);
+      assert.deepEqual(writes, []);
+      assert.equal(git('rev-list','--all','--not','main'), '');
+      console.log('Replayed a failed proposal without Git or API writes');
       return;
     }
     if (blocked) {

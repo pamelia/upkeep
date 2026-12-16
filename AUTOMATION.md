@@ -141,6 +141,40 @@ the PR out of cleanup. General pruning stays disabled.
   base within seven days. The hourly scan still runs independently. Other
   failures stay open for review. A refresh must pass CI on the new head.
 
+## Avoid repeating failed updates
+
+In continuous mode the worker checks the final proposed Go files before
+pushing a branch. It runs `go mod tidy -diff` in a temporary module using
+tracked Go sources and the generated manifest and checksums. A nonempty
+diff holds the whole proposal, including a batch. For example, adding a new
+major version of an indirect module does nothing if all consumers still
+import the old path. Tidy removes the unused entry and Upkeep records a
+`waiting` decision. The repository's CI still decides compatibility.
+
+This check runs with the bundled Go toolchain, workspace mode off, no
+repository scripts or credentials, and a fresh module cache. It verifies
+downloads from the worker's local proxy cache with public Go proxy fallback.
+Local replacements, unavailable modules, oversized inputs and tool failures
+hold publication for another attempt. A timeout does not establish a
+dependency incompatibility.
+
+With queue maintenance enabled, the worker also records failures from a
+single completed GitHub Actions `upgrade-gate` on an eligible signed bot
+commit. Both the queue and hourly publisher consult the worker's SQLite
+database. A documentation-only commit leaves a failed proposal alone.
+Successful proposals can still refresh to satisfy branch protection.
+A successful rerun on a recorded head clears that failure once the worker
+observes it. Rerun a flaky check on the original PR before closing it.
+
+The database stores hashes of the proposed files and relevant base inputs.
+For Go these include module files, checksums, Go sources under the module
+and workspace files. Other proposals track the edited paths and adjacent
+dependency manifests and locks. A changed proposal or changed inputs allow
+a fresh check. The hashes survive restarts and PR closure. To allow Renovate
+to reconsider a deferred version, change the PR title before closing it so
+the ordinary closed-PR suppression rule does not apply. Existing repair,
+review, CI and deployment checks still apply.
+
 ## Independent promotions
 
 By default one rollout runs at a time. Set `independentQueues: true` only
