@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/pamelia/upkeep/compare/v1.4.0...v1.5.0) (2026-12-16)
+
+
+### Features
+
+* **automation:** log continuous scheduler and preflight activity ([29b6edb](https://github.com/pamelia/upkeep/commit/29b6edb8d5cd6c81f568bc0c04a508010556f6da))
+
 ## [1.4.0](https://github.com/pamelia/upkeep/compare/v1.3.0...v1.4.0) (2026-12-16)
 
 
