@@ -61,8 +61,10 @@ function insert(path, marker, extra) {
 }
 insert('process/extract-update.js', 'const { branches, branchList } = await branchifyUpgrades(config, packageFiles);',
   `if (process.env.UPKEEP_CONTINUOUS === 'true') {
-     const {readLocalFile} = await import('../../../util/fs/index.js');
-     await (await import('/opt/upkeep/decisions.js')).default.plan(config, packageFiles, readLocalFile);
+     const {readLocalFile,ensureCacheDir} = await import('../../../util/fs/index.js');
+     const {GlobalConfig} = await import('../../../config/global.js');
+     await (await import('/opt/upkeep/decisions.js')).default.plan(config, packageFiles, readLocalFile,
+       GlobalConfig.get('localDir'), await scm.getBranchCommit(config.baseBranch), await ensureCacheDir('go'));
    }`);
 insert('process/extract-update.js', 'sortBranches(branches);',
   `if (process.env.UPKEEP_REFRESH_BRANCH) {
@@ -78,7 +80,8 @@ insert('update/branch/index.js', 'if (branchPr) {\n\t\tconfig.rebaseRequested = 
    }`);
 insert('update/branch/index.js', 'commitSha = await commitFilesToBranch(config);',
   `if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config)) {
-     logger.warn("lock file failed Upkeep preflight");
+     logger.debug("Proposal held by Upkeep preflight");
+     await scm.checkoutBranch(config.baseBranch);
      return {branchExists, result:'no-work'};
    }`);
 JS

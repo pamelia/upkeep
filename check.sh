@@ -140,7 +140,7 @@ docker run --rm --read-only --tmpfs /tmp:rw,size=1g --user 12021:12021 \
 
 # Use an isolated registry, HTTP Git transport and GitHub API with no egress.
 printf 'ghs_localfixture' > "$tmp/auth/token"
-for fixture in dry-run npm go blocked refresh per-manifest all batch-preview; do
+for fixture in dry-run npm go go-held blocked refresh per-manifest all batch-preview; do
   propose=true
   if [[ "$fixture" == dry-run || "$fixture" == batch-preview ]]; then propose=false; fi
   docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --tmpfs /decisions:rw,mode=1777 --cap-drop ALL \
@@ -154,6 +154,9 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop AL
   --entrypoint node upkeep:check /test.cjs
 docker run --rm --read-only --network none --cap-drop ALL \
   --security-opt no-new-privileges -v "$PWD/test/queue.cjs:/test.cjs:ro" \
+  --entrypoint node upkeep:check /test.cjs
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g --cap-drop ALL \
+  --security-opt no-new-privileges -v "$PWD/test/preflight.cjs:/test.cjs:ro" \
   --entrypoint node upkeep:check /test.cjs
 for flags in 'queueMode=apply' 'continuous=true,queueMode=bad' 'continuous=true,queueMode=apply,propose=false' \
   'continuous=true,queueMode=apply,targets[0].observeOnly=true'; do

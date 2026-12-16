@@ -5,6 +5,7 @@ const {isDeepStrictEqual: same} = require('node:util');
 const {execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
+const preflight = require('./preflight.js');
 const {basename,dirname,join} = require('node:path');
 const sha = /^[a-f0-9]{40}$/;
 const branch = /^mp\/upkeep\/[a-zA-Z0-9._/-]+$/;
@@ -88,6 +89,7 @@ function store(path) {
       id TEXT PRIMARY KEY, attempted INTEGER);
     DELETE FROM refreshes WHERE attempted<unixepoch()-604800;
     DELETE FROM queue WHERE checked<unixepoch()-2592000;`);
+  preflight.init(db);
   return db;
 }
 
@@ -203,7 +205,11 @@ async function run({repo,base,bot,request,db,write,refresh,emit}) {
         if (rows.length && waiting(changes[0],rows,await file(join(dirname(paths[0]),lockName),revision))) reason='deferred';
       }
     }
-    const rebuild=!reason && stale && (p.mergeable===false || p.mergeable_state==='behind' || trusted&&gate.conclusion==='success'&&p.mergeable_state==='clean') &&
+    if (trusted && gate.conclusion==='success') {
+      db.prepare('DELETE FROM failed_proposals WHERE head=?').run(p.head.sha);
+    }
+    const held=failure && !reason && await preflight.failed(db,request,prefix,commit,revision);
+    const rebuild=!reason && !held && stale && (p.mergeable===false || p.mergeable_state==='behind' || trusted&&gate.conclusion==='success'&&p.mergeable_state==='clean') &&
       paths.every(f=>['go.mod','go.sum','package.json',lockName,'Dockerfile'].includes(basename(f)));
     if (reason||rebuild) {
       if (!write) {report(p,'preview '+(reason||'refresh'));return;}
