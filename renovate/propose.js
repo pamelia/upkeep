@@ -27,7 +27,7 @@ module.exports = {
   prConcurrentLimit: 5,
   automerge: false,
   stopUpdatingLabel: 'upkeep-repair',
-  minimumReleaseAge: '48 hours',
+  minimumReleaseAge: null,
   internalChecksFilter: 'strict',
   // The App reads statuses. Posting Renovate statuses would require a
   // separate write permission and can abort PR creation after the push.
@@ -68,13 +68,6 @@ module.exports = {
       matchPackageNames: ['react', 'react-dom', '@types/react', '@types/react-dom'],
       groupName: 'React and React DOM',
       additionalBranchPrefix: '{{parentDir}}-',
-    },
-    // The stable Go download feed has no release dates. Toolchain changes
-    // still require CI. Keep timestamps required for module updates.
-    {
-      matchManagers: ['gomod'],
-      matchDepTypes: ['golang', 'toolchain'],
-      minimumReleaseAgeBehaviour: 'timestamp-optional',
     },
   ],
 };

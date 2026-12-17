@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {applyPackageRules} from '/usr/local/renovate/dist/util/package-rules/index.js';
 import config from '/opt/upkeep/propose.js';
 
+assert.equal(config.minimumReleaseAge, null);
+assert.ok(config.packageRules.every(rule => rule.minimumReleaseAge == null));
+assert.equal(config.automerge, false);
+
 function rule(packageName, overrides = {}) {
   return applyPackageRules({
     packageName, depName: packageName, manager: 'gomod', datasource: 'go',
