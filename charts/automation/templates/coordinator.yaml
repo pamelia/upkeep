@@ -14,6 +14,7 @@
 {{- $sources := dict }}
 {{- $repos := dict }}
 {{- $workloads := dict }}
+{{- $cronJobs := dict }}
 {{- $apis := list }}
 {{- $legacy := false }}
 {{- range .Values.targets }}
@@ -22,13 +23,20 @@
 {{- /* Proposal preferences are not part of an in-flight deployment's identity. */}}
 {{- $targets = append $targets (omit . "batchMode" "cuenvRunnerImage" "cuenvPreflight") }}
 {{- if and (eq $.Values.queueMode "apply") (or .observeOnly .onlyPR) }}{{ fail "queue writes require unrestricted targets" }}{{ end }}
-{{- if and $.Values.independentQueues (not .deliveries) }}{{ fail "independent queues require mapped deliveries" }}{{ end }}
+{{- $mapped := or .deliveries .cronJobs }}
+{{- if and $.Values.independentQueues (not $mapped) }}{{ fail "independent queues require mapped deliveries" }}{{ end }}
 {{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
-{{- if and $.Values.enableMerges (not .probes) (not .deliveries) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
-{{- if and .deliveries (or .probes (not .ciDriven) $.Values.enableRecovery) }}{{ fail "deliveries require CI-driven mode without probes or recovery" }}{{ end }}
-{{- if not .deliveries }}{{- $legacy = true }}{{- end }}
+{{- if and $.Values.enableMerges (not .probes) (not $mapped) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
+{{- if and $mapped (or .probes (not .ciDriven) $.Values.enableRecovery) }}{{ fail "deliveries require CI-driven mode without probes or recovery" }}{{ end }}
+{{- if not $mapped }}{{- $legacy = true }}{{- end }}
 {{- $ns := .namespace }}
 {{- if not (hasKey $sources $ns) }}{{- $_ := set $sources $ns (list) }}{{- end }}
+{{- range .cronJobs }}
+{{- if or (not .namespace) (not .name) (not .container) (not .manifest) (not .image) }}{{ fail "CronJob requires a namespace, name, container, manifest and image" }}{{ end }}
+{{- $names := get $cronJobs .namespace | default (list) }}
+{{- if has .name $names }}{{ fail "duplicate CronJob target" }}{{ end }}
+{{- $_ := set $cronJobs .namespace (append $names .name) }}
+{{- end }}
 {{- range .deliveries }}
 {{- if or (not .namespace) (not .deployments) }}{{ fail "delivery requires named workloads" }}{{ end }}
 {{- $_ := set $workloads .namespace (concat (get $workloads .namespace | default (list)) (keys .deployments)) }}
@@ -100,6 +108,24 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: {{ $id }}-workloads, namespace: {{ $ns | quote }}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $id }}-workloads}
+subjects:
+  - {kind: ServiceAccount, name: {{ $.Release.Name }}-coordinator, namespace: {{ $.Release.Namespace }}}
+{{- end }}
+{{- range $ns, $names := $cronJobs }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $id }}-cronjobs, namespace: {{ $ns | quote }}}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: {{ $names | sortAlpha | toJson }}
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $id }}-cronjobs, namespace: {{ $ns | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $id }}-cronjobs}
 subjects:
   - {kind: ServiceAccount, name: {{ $.Release.Name }}-coordinator, namespace: {{ $.Release.Namespace }}}
 {{- end }}

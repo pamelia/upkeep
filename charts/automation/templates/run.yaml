@@ -76,6 +76,11 @@ spec:
           args: ["worker"]
           env:
             - *queue
+            {{- if $target.cronJobs }}
+            {{- $paths := list }}
+            {{- range $target.cronJobs }}{{- $paths = append $paths .manifest }}{{- end }}
+            - {name: UPKEEP_CRONJOB_MANIFESTS, value: {{ $paths | toJson | quote }}}
+            {{- end }}
             - {name: UPKEEP_BRANCH, value: {{ $target.branch | quote }}}
             - *write
             - *repair

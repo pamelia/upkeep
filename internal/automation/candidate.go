@@ -36,6 +36,7 @@ type pull struct {
 }
 
 type change struct {
+	CronJob                                   bool `json:",omitempty"`
 	Directory                                 string
 	Name, Namespace, Container, Before, After string
 	Files                                     int // Zero denotes the original single Deployment path, including v1 journals.
@@ -162,7 +163,13 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 			return change{}, false, err
 		}
 		if yaml && len(files) == 1 {
-			if c, ok := classify(before, after); ok && len(t.Deliveries) == 0 {
+			for _, j := range t.CronJobs {
+				if j.Manifest == path {
+					c, ok := j.classify(before, after)
+					return c, ok, nil
+				}
+			}
+			if c, ok := classify(before, after); ok && !t.mapped() {
 				return c, true, nil
 			}
 		}
@@ -172,10 +179,10 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 		return change{}, false, nil
 	}
 	d, ok := dependencyChange(repo, data)
-	if d.Name == "Dockerfile" && len(t.Deliveries) == 0 {
+	if d.Name == "Dockerfile" && !t.mapped() {
 		return change{}, false, nil
 	}
-	if ok && len(t.Deliveries) > 0 {
+	if ok && t.mapped() {
 		_, ok = t.delivery(d)
 		if ok && (d.Name == "npm" || d.Name == "Dockerfile" && d.Files > 1) {
 			ok = registryLock(data[path.Join(d.Directory, "package-lock.json")])

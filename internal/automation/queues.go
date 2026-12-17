@@ -32,24 +32,28 @@ func (r *runner) split() error {
 	seen := map[string]bool{}
 	owners := map[string]string{}
 	for _, t := range r.Targets {
-		if len(t.Deliveries) == 0 {
+		if !t.mapped() {
 			return errors.New("independent queues require mapped deliveries")
 		}
 		seen[t.Repository] = true
+		keys := []string{"source/" + t.Namespace + "/" + t.Source}
+		for _, j := range t.CronJobs {
+			keys = append(keys, "cronjob/"+j.Namespace+"/"+j.Name)
+		}
 		for _, d := range t.Deliveries {
-			keys := []string{"source/" + t.Namespace + "/" + t.Source, "image/" + d.Image}
+			keys = append(keys, "image/"+d.Image)
 			for name := range d.Deployments {
 				keys = append(keys, "workload/"+d.Namespace+"/"+name)
 			}
 			if d.APIService != "" {
 				keys = append(keys, "api/"+d.APIService)
 			}
-			for _, k := range keys {
-				if other, ok := owners[k]; ok && other != t.Repository {
-					return fmt.Errorf("shared promotion target %s", k)
-				}
-				owners[k] = t.Repository
+		}
+		for _, k := range keys {
+			if other, ok := owners[k]; ok && other != t.Repository {
+				return fmt.Errorf("shared promotion target %s", k)
 			}
+			owners[k] = t.Repository
 		}
 	}
 	if r.Version == 1 {

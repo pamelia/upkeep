@@ -243,7 +243,9 @@ func (r *runner) observe(ctx context.Context, a api, x *promotion) error {
 	if !x.Recovering.IsZero() {
 		return r.recover(ctx, a, x)
 	}
-	if tracked {
+	if x.Diff.CronJob {
+		err = r.verifyCronJob(ctx, t, x.Merged, x.Diff, x.Diff.After)
+	} else if tracked {
 		if x.Deployed == "" {
 			return r.advance(ctx, a, x, delivery, tip)
 		}
