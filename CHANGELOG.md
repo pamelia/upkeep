@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.0](https://github.com/pamelia/upkeep/compare/v1.6.0...v1.7.0) (2026-12-17)
+
+
+### Features
+
+* **automation:** verify image updates for mapped CronJobs ([20077bc](https://github.com/pamelia/upkeep/commit/20077bc82ce65d72dccc53b65ef403cfdb4a1187))
+
+
+### Bug Fixes
+
+* **automation:** keep generated management bundles out of the promotion queue ([7449e92](https://github.com/pamelia/upkeep/commit/7449e9218c99f9333d461482b9b5b7858e8dc41f))
+
 ## [1.6.0](https://github.com/pamelia/upkeep/compare/v1.5.0...v1.6.0) (2026-12-17)
 
 
