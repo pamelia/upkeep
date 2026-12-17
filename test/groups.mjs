@@ -1,4 +1,5 @@
 // Use the same matcher that the pinned Renovate binary uses for real updates.
+import {matchesGlob} from 'node:path';
 import assert from 'node:assert/strict';
 import {applyPackageRules} from '/usr/local/renovate/dist/util/package-rules/index.js';
 import config from '/opt/upkeep/propose.js';
@@ -6,6 +7,9 @@ import config from '/opt/upkeep/propose.js';
 assert.equal(config.minimumReleaseAge, null);
 assert.ok(config.packageRules.every(rule => rule.minimumReleaseAge == null));
 assert.equal(config.automerge, false);
+for (const path of ['kubernetes/management/providers/core-v1.15.0.yaml', 'kubernetes/management/cert-manager/cert-manager-v1.21.3.yaml']) {
+  assert.ok(config.ignorePaths.some(pattern => matchesGlob(path, pattern)));
+}
 
 function rule(packageName, overrides = {}) {
   return applyPackageRules({

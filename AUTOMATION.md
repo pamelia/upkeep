@@ -435,6 +435,11 @@ force peer resolution or weaken tests.
 
 ## What can advance
 
+Generated bundles under `kubernetes/management/providers` and
+`kubernetes/management/cert-manager` require coordinated upgrades and stay
+out of proposals. For mapped targets the coordinator leaves unrelated YAML
+in manual review without downloading it, including large generated bundles.
+
 Workflow files, generated release snapshots, inline override managers,
 repository-owned GHCR images and K3s are excluded from proposals. Keep Flux
 image promotion in charge of application releases. Renovate automerge is off.

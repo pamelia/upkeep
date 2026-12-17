@@ -23,6 +23,11 @@ fs.writeFileSync(path, patched);
 JS
 FROM ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69
 USER root
+# Remove when the pinned Renovate image includes the Noble shadow fix.
+RUN apt-get update -o APT::Update::Error-Mode=any && \
+    apt-get install -y --no-install-recommends --only-upgrade login passwd && \
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge '1:4.13+dfsg1-4ubuntu3.4' && \
+    rm -rf /var/lib/apt/lists/*
 # jq runs alongside Renovate in reporting pipelines. Use the bundled binary
 # directly so only Renovate initializes Containerbase's shared cache.
 RUN set -eu; set -- /opt/containerbase/tools/jq/*/bin/jq; \
