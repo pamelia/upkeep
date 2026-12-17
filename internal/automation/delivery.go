@@ -33,6 +33,9 @@ func (t Target) validateDelivery(recovery bool) error {
 	if t.OnlyPR < 0 || recovery && (t.OnlyPR != 0 || t.ObserveOnly) {
 		return errors.New("invalid PR restriction")
 	}
+	if err := t.validateCronJobs(recovery); err != nil {
+		return err
+	}
 	dirs := map[string]bool{}
 	for _, d := range t.Deliveries {
 		if !t.CIDriven || len(t.Probes) > 0 || recovery || !objectName.MatchString(d.Namespace) || len(d.Deployments) == 0 ||
@@ -66,7 +69,7 @@ func (t Target) validateDelivery(recovery bool) error {
 }
 
 func (t Target) delivery(c change) (Delivery, bool) {
-	if c.Name == "npm" || c.Name == "Go" || c.Name == "Dockerfile" {
+	if !c.CronJob && (c.Name == "npm" || c.Name == "Go" || c.Name == "Dockerfile") {
 		for _, d := range t.Deliveries {
 			if c.Directory == d.Directory {
 				return d, true

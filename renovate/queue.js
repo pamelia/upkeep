@@ -127,7 +127,7 @@ async function removeRef(request,pr) {
   if (!result.data?.updateRefs) throw Error('branch deletion not confirmed');
 }
 
-async function run({repo,base,bot,request,db,write,refresh,emit}) {
+async function run({repo,base,bot,request,db,write,refresh,emit,cronJobs=[]}) {
   const prefix='/repos/'+repo;
   const tip=async()=> (await request(prefix+'/git/ref/heads/'+base)).object.sha;
   const revision=await tip();
@@ -209,8 +209,11 @@ async function run({repo,base,bot,request,db,write,refresh,emit}) {
       db.prepare('DELETE FROM failed_proposals WHERE head=?').run(p.head.sha);
     }
     const held=failure && !reason && await preflight.failed(db,request,prefix,commit,revision);
+    // Limit YAML refresh to a single mapped CronJob. The coordinator still
+    // verifies the complete diff and requires CI on the replacement head.
+    const cronJob=paths.length===1 && cronJobs.includes(paths[0]) && trusted && gate.conclusion==='success';
     const rebuild=!reason && !held && stale && (p.mergeable===false || p.mergeable_state==='behind' || trusted&&gate.conclusion==='success'&&p.mergeable_state==='clean') &&
-      paths.every(f=>['go.mod','go.sum','package.json',lockName,'Dockerfile'].includes(basename(f)));
+      (cronJob || paths.every(f=>['go.mod','go.sum','package.json',lockName,'Dockerfile'].includes(basename(f))));
     if (reason||rebuild) {
       if (!write) {report(p,'preview '+(reason||'refresh'));return;}
       if (mutation || !await fresh(p) || other&&!await fresh(other)) return;
@@ -263,7 +266,9 @@ async function main(){
     const updated=await request('/repos/'+repo+'/pulls/'+p.number);
     return updated.state==='open'&&updated.head.sha!==p.head.sha;
   }
-  await run({repo,base,bot,request,db,write,refresh,emit:event=>{
+  const cronJobs=JSON.parse(process.env.UPKEEP_CRONJOB_MANIFESTS || '[]');
+  if (!Array.isArray(cronJobs)) throw Error('invalid CronJob manifests');
+  await run({repo,base,bot,request,db,write,refresh,cronJobs,emit:event=>{
     if(event.status!=='tracked') console.log(JSON.stringify(event));
   }});
 }

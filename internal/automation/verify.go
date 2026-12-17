@@ -17,15 +17,16 @@ import (
 // Targets identify repositories, Flux sources and independent health probes.
 // Individual workload names come from the diff and Flux's resource inventory.
 type Target struct {
-	Deliveries  []Delivery `json:"deliveries,omitempty"`
-	OnlyPR      int        `json:"onlyPR,omitempty"`
-	ObserveOnly bool       `json:"observeOnly,omitempty"`
-	Repository  string     `json:"repository"`
-	Branch      string     `json:"branch"`
-	Namespace   string     `json:"namespace"`
-	Source      string     `json:"source"`
-	Probes      []Probe    `json:"probes"`
-	CIDriven    bool       `json:"ciDriven,omitempty"`
+	CronJobs    []CronJobTarget `json:"cronJobs,omitempty"`
+	Deliveries  []Delivery      `json:"deliveries,omitempty"`
+	OnlyPR      int             `json:"onlyPR,omitempty"`
+	ObserveOnly bool            `json:"observeOnly,omitempty"`
+	Repository  string          `json:"repository"`
+	Branch      string          `json:"branch"`
+	Namespace   string          `json:"namespace"`
+	Source      string          `json:"source"`
+	Probes      []Probe         `json:"probes"`
+	CIDriven    bool            `json:"ciDriven,omitempty"`
 }
 
 type Probe struct {
@@ -85,6 +86,10 @@ func (d deployment) healthy(container, image string) bool {
 }
 
 func (t Target) owner(items []release, revision string, d change) (string, error) {
+	suffix := "_" + d.Name + "_apps_Deployment"
+	if d.CronJob {
+		suffix = "_" + d.Name + "_batch_CronJob"
+	}
 	var owner string
 	matched := false
 	for _, item := range items {
@@ -106,12 +111,12 @@ func (t Target) owner(items []release, revision string, d change) (string, error
 			continue
 		}
 		for _, entry := range item.Status.Inventory.Entries {
-			ns, ok := strings.CutSuffix(entry.ID, "_"+d.Name+"_apps_Deployment")
+			ns, ok := strings.CutSuffix(entry.ID, suffix)
 			if !ok || ns == "" || d.Namespace != "" && ns != d.Namespace {
 				continue
 			}
 			if owner != "" {
-				return "", errors.New("ambiguous deployment owner")
+				return "", errors.New("ambiguous workload owner")
 			}
 			owner = ns
 		}
@@ -120,7 +125,7 @@ func (t Target) owner(items []release, revision string, d change) (string, error
 		return "", nil
 	}
 	if owner == "" {
-		return "", errors.New("deployment is absent from the source inventory")
+		return "", errors.New("workload is absent from the source inventory")
 	}
 	return owner, nil
 }

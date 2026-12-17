@@ -105,6 +105,8 @@ targets:
     branch: main
     namespace: gitops
     source: app
+    cronJobs:
+      - {manifest: k8s/lifecycle.yaml, namespace: db, name: backup, container: lifecycle, image: amazon/aws-cli}
     deliveries:
       - directory: web
         image: registry.example.org/app
@@ -118,6 +120,8 @@ VALUES
 helm template demo charts/automation -n updates -f "$tmp/delivery.yaml" --set-string "image=$image" > "$tmp/delivery-out.yaml"
 grep -Fq 'resourceNames: ["web"]' "$tmp/delivery-out.yaml"
 grep -Fq 'resourceNames: ["releases"]' "$tmp/delivery-out.yaml"
+grep -Fq 'resourceNames: ["backup"]' "$tmp/delivery-out.yaml"
+grep -Fq 'resources: ["cronjobs"]' "$tmp/delivery-out.yaml"
 if grep -q '^kind: ClusterRole' "$tmp/delivery-out.yaml"; then exit 1; fi
 kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/delivery-out.yaml"
 if helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" --set enableRecovery=true >/dev/null 2>&1; then
@@ -168,6 +172,7 @@ for flags in 'queueMode=apply' 'continuous=true,queueMode=bad' 'continuous=true,
 done
 helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" \
   --set continuous=true,queueMode=apply,independentQueues=true > "$tmp/queues.yaml"
+grep -q 'name: UPKEEP_CRONJOB_MANIFESTS, value: .*k8s/lifecycle.yaml' "$tmp/queues.yaml"
 grep -q '"independentQueues":true' "$tmp/queues.yaml"
 grep -q 'name: UPKEEP_QUEUE, value: "apply"' "$tmp/queues.yaml"
 kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/queues.yaml"

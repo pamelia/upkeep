@@ -305,7 +305,7 @@ By default one rollout runs at a time. Set `independentQueues: true` only
 for disjoint delivery targets with recovery disabled. The coordinator keeps
 one lock and one journal. One repository can proceed while another observes
 a rollout or remains frozen. Each still needs 30 minutes of healthy samples.
-Shared Flux sources, images, deployments or API services block migration.
+Shared Flux sources, published images, Deployments, CronJobs or API services block migration.
 
 Back up the locked journal and resolve any shared freeze before enabling
 this option. The first tick atomically moves a pending promotion to its
@@ -483,12 +483,38 @@ reports what is actually serving. If that evidence is unavailable, promotion
 stays blocked. A gap over three minutes restarts observation. Concurrent
 changes stop the queue.
 
+## Verify a CronJob image update
+
+For a CI-driven target without probes or automatic recovery, list each
+third-party CronJob image under `cronJobs`. This can coexist with application
+deliveries. Wait until the repository queue is idle before changing targets.
+
+```yaml
+cronJobs:
+  - manifest: k8s/collector/db-backup-lifecycle-cronjob.yaml
+    namespace: bitbot
+    name: timescaledb-backup-lifecycle
+    container: lifecycle
+    image: amazon/aws-cli
+```
+
+Only an increase between stable X.Y.Z tags within the same major is eligible.
+Upkeep checks the entire single-document manifest and allows only the configured
+image token to change. Stale proposals for this path can refresh after a green
+gate. The new head must pass CI against the current base.
+
+The coordinator gets read access to the named CronJob. Before merging and
+throughout the 30-minute observation window it checks Flux ownership and
+revision, the live template image, suspension, active jobs and success of
+the latest scheduled run. It never starts a Job. Verification confirms the
+template rollout. The new image first executes at the next scheduled run.
+
 ## Verify an image built after merge
 
 For applications with a separate delivery commit, replace the target's
 HTTPS probes with delivery settings. These connect a directory to its
 publisher and running workloads. Package discovery still uses the repository.
-The coordinator only considers npm and Go proposals in the mapped directories.
+Source builds are limited to the configured delivery directories.
 
 ```yaml
 targets:

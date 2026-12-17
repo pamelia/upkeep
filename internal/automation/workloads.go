@@ -148,7 +148,10 @@ func (v verifier) workloads(ctx context.Context, t Target, d Delivery, revision,
 }
 
 func (r *runner) preflight(ctx context.Context, a api, t Target, base string, c change) (string, error) {
-	if len(t.Deliveries) == 0 {
+	if c.CronJob {
+		return c.Before, r.verifyCronJob(ctx, t, base, c, c.Before)
+	}
+	if !t.mapped() {
 		return "", r.verify(ctx, t, base, c, c.Before)
 	}
 	d, ok := t.delivery(c)
