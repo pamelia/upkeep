@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -154,6 +155,16 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 		if !yaml && (!t.CIDriven || !dependencyFile(path)) {
 			return change{}, false, nil
 		}
+		// A mapped target can only promote YAML for a single configured
+		// CronJob. Leave other manifests in review without fetching blobs
+		// that may exceed the Contents API limit.
+		job := -1
+		if yaml && t.mapped() {
+			job = slices.IndexFunc(t.CronJobs, func(j CronJobTarget) bool { return j.Manifest == path })
+			if len(files) != 1 || job < 0 {
+				return change{}, false, nil
+			}
+		}
 		before, err := a.file(ctx, repo, path, p.Base.SHA)
 		if err != nil {
 			return change{}, false, err
@@ -163,13 +174,11 @@ func (a api) diff(ctx context.Context, t Target, p pull, files []changedFile) (c
 			return change{}, false, err
 		}
 		if yaml && len(files) == 1 {
-			for _, j := range t.CronJobs {
-				if j.Manifest == path {
-					c, ok := j.classify(before, after)
-					return c, ok, nil
-				}
+			if job >= 0 {
+				c, ok := t.CronJobs[job].classify(before, after)
+				return c, ok, nil
 			}
-			if c, ok := classify(before, after); ok && !t.mapped() {
+			if c, ok := classify(before, after); ok {
 				return c, true, nil
 			}
 		}

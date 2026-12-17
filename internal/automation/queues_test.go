@@ -121,3 +121,15 @@ func TestMappedRuntime(t *testing.T) {
 	f.files["web/package-lock.json"] = b
 	check(false)
 }
+
+func TestMappedTargetSkipsUnrelatedManifestBeforeFetch(t *testing.T) {
+	target := Target{CIDriven: true, Deliveries: []Delivery{{Directory: "web"}}}
+	for _, jobs := range [][]CronJobTarget{nil, {{Manifest: "jobs/backup.yaml"}}} {
+		target.CronJobs = jobs
+		// No API client is configured. Reading the provider bundle would fail.
+		_, ok, err := (api{}).diff(context.Background(), target, pull{Changed: 1}, []changedFile{{"kubernetes/management/providers/core-v1.15.0.yaml", "modified"}})
+		if ok || err != nil {
+			t.Fatalf("want manual review, got eligible=%v err=%v", ok, err)
+		}
+	}
+}

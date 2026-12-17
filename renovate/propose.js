@@ -10,7 +10,9 @@ module.exports = {
   ...config,
   platform: 'github',
   customManagers: [],
-  ignorePaths: [...config.ignorePaths, '**/gotk-components.yaml', '**/release.yaml'],
+  // Generated clusterctl bundles must move with inventory and bootstrap pins.
+  ignorePaths: [...config.ignorePaths, '**/gotk-components.yaml', '**/release.yaml',
+    '**/kubernetes/management/providers/**', '**/kubernetes/management/cert-manager/**'],
   rebaseWhen: 'behind-base-branch',
   token,
   repositories: [repo],
