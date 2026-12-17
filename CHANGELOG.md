@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/pamelia/upkeep/compare/v1.5.0...v1.6.0) (2026-12-17)
+
+
+### Features
+
+* **automation:** propose dependency updates on discovery ([05c0fbd](https://github.com/pamelia/upkeep/commit/05c0fbd9ef01759c9f89e40101d3a1a0e4e79aa0))
+
 ## [1.5.0](https://github.com/pamelia/upkeep/compare/v1.4.0...v1.5.0) (2026-12-16)
 
 
