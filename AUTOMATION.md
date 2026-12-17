@@ -73,8 +73,11 @@ operation. After lookup the planner examines npm lockfile peer constraints
 and groups eligible direct consumers with their dependency. It also checks
 up to three Python 3 minor candidates for slim-bookworm images with adjacent,
 fully hashed wheel-only requirements on Linux x86-64. Other packaging formats
-still rely on CI. Before pushing, artifact errors stop the branch. Standalone
-npm lockfiles with a packages map receive an offline strict `npm ci --dry-run`
+still rely on CI. Before pushing, artifact errors stop the branch.
+When an artifact fails within two hours of release on a new branch,
+continuous workers retry it on the next scan and continue with other branches.
+Standalone npm lockfiles with a packages map receive an offline strict
+`npm ci --dry-run`
 with lifecycle scripts disabled. This validation accepts public npm registry
 artifacts only. It does not install dependencies or execute application tests.
 Stale branch pruning is disabled in this mode so deferral preserves open PRs.
@@ -223,7 +226,7 @@ A batch uses one PR slot. All changes in it share one CI result and one
 observation window when eligible for promotion. Use `per-manifest` for
 automated delivery of several Go or npm updates in the same project.
 Changes spanning directories, unrelated file types or unverified deployment
-targets stay in review. Age requirements, exclusions, artifact checks and
+targets stay in review. Exclusions, artifact checks and
 the required CI gate still apply. Grouping does not make an incompatible
 version eligible. Existing PRs keep their original branches when switching
 modes. Review any overlapping PRs before merging a new batch.

@@ -33,7 +33,8 @@ tasks: preflight: {
   git('add', 'env.cue', 'cue.mod');
 }
 const refresh = process.env.FIXTURE === 'refresh';
-const blocked = process.env.FIXTURE === 'blocked';
+const freshBlocked = process.env.FIXTURE === 'fresh-blocked';
+const blocked = freshBlocked || process.env.FIXTURE === 'blocked';
 const batch = ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
 const all = process.env.FIXTURE === 'all';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
@@ -75,7 +76,7 @@ const old = '2024-01-03T00:00:00Z';
 const latest = '1.0.2';
 const versions = ['1.0.0', '1.0.1', latest];
 // Force npm to read the package archive while generating the lockfile.
-const bundled = {name: 'test-dep', version: '1.0.1', dependencies: {nested: '1.0.0'}, bundleDependencies: ['nested']};
+const bundled = {name: 'test-dep', version: latest, dependencies: {nested: '1.0.0'}, bundleDependencies: ['nested']};
 let archiveReads = 0;
 const pulls = [];
 const writes = [];
@@ -116,7 +117,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/go/releases') {
     return respond([{version: 'go1.27.5', stable: true}, {version: 'go1.27.4', stable: true}]);
   }
-  if (path === '/npm/test-dep/-/test-dep-1.0.1.tgz') {
+  if (path === `/npm/test-dep/-/test-dep-${latest}.tgz`) {
     archiveReads++;
     if (blocked) return respond({message:'fixture artifact unavailable'},404);
     fs.mkdirSync('/tmp/package/node_modules/nested', {recursive: true});
@@ -139,7 +140,7 @@ const server = http.createServer(async (req, res) => {
         ...(version === bundled.version ? bundled : {name: 'test-dep', version}),
         dist: {tarball: `${registry}test-dep/-/test-dep-${version}.tgz`},
       }])),
-      time: {'1.0.0': old, '1.0.1': old, [latest]: new Date().toISOString()},
+      time: {'1.0.0': old, '1.0.1': old, [latest]: process.env.FIXTURE === 'blocked' ? old : new Date().toISOString()},
     });
   }
   // The actual Git transport has already pushed the candidate to a temporary
@@ -235,7 +236,7 @@ server.listen(8899, '127.0.0.1', async () => {
       if (batch) {
         assert.deepEqual(plan.updates.map(u=>u.package).sort(),['another-dep','test-dep']);
         assert.equal(plan.branch,'mp/upkeep/batch/package.json/non-major');
-      } else assert.equal(plan.updates[0].to, '1.0.1');
+      } else assert.equal(plan.updates[0].to, latest);
       assert.equal(summary.wouldPropose, 1);
       assert.equal(summary.blocked, 0);
       assert.deepEqual(pulls, []);
@@ -261,7 +262,10 @@ server.listen(8899, '127.0.0.1', async () => {
       assert.deepEqual(pulls, []);
       assert.deepEqual(writes, []);
       assert.equal(git('rev-list','--all','--not','main'), '');
-      assert.match(fs.readFileSync('/tmp/decisions.jsonl','utf8'), /lockfile/);
+      if (freshBlocked) {
+        assert.match(stdout, /"result": "done"/);
+        assert.ok(!fs.existsSync('/tmp/decisions.jsonl'));
+      } else assert.match(fs.readFileSync('/tmp/decisions.jsonl','utf8'), /lockfile/);
       console.log('Blocked broken artifact before Git and PR writes');
       return;
     }
@@ -281,12 +285,12 @@ server.listen(8899, '127.0.0.1', async () => {
       if (all) assert.match(git('show',ref+':go.mod'),/^go 1\.27\.5$/m);
       assert.equal(JSON.parse(git('show',ref+':package.json')).dependencies['another-dep'],'1.1.0');
       assert.equal(JSON.parse(git('show',ref+':package-lock.json')).packages['node_modules/another-dep'].version,'1.1.0');
-    } else assert.match(pr.title, /^chore\(deps\): .*1\.0\.1/);
+    } else assert.match(pr.title, /^chore\(deps\): .*1\.0\.2/);
     const changed = JSON.parse(git('show', pr.head.split(':')[1] + ':package.json'));
-    assert.equal(changed.dependencies['test-dep'], '1.0.1');
+    assert.equal(changed.dependencies['test-dep'], latest);
     const lock = JSON.parse(git('show', pr.head.split(':')[1] + ':package-lock.json'));
-    assert.equal(lock.packages[''].dependencies['test-dep'], '1.0.1');
-    assert.equal(lock.packages['node_modules/test-dep'].version, '1.0.1');
+    assert.equal(lock.packages[''].dependencies['test-dep'], latest);
+    assert.equal(lock.packages['node_modules/test-dep'].version, latest);
     assert.ok(archiveReads > 0);
     assert.equal(lock.packages['node_modules/test-dep/node_modules/nested'].version, '1.0.0');
     console.log('Created a fixture PR with a matching npm lockfile including a bundled dependency');

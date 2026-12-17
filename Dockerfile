@@ -78,6 +78,14 @@ insert('update/branch/index.js', 'if (branchPr) {\n\t\tconfig.rebaseRequested = 
         await scm.getBranchCommit(config.branchName) !== process.env.UPKEEP_REFRESH_HEAD)) {
      return {branchExists,result:'no-work'};
    }`);
+// Renovate aborts the entire repository for a new release with a missing
+// artifact. Retry this branch next scan without caching a lockfile rejection.
+insert('update/branch/index.js', 'throw new Error(MANAGER_LOCKFILE_ERROR);',
+  `if (process.env.UPKEEP_CONTINUOUS === 'true') {
+     logger.debug({branchName:config.branchName}, "lock file failed for fresh release");
+     await scm.checkoutBranch(config.baseBranch);
+     return {branchExists, result:'no-work'};
+   }`);
 insert('update/branch/index.js', 'commitSha = await commitFilesToBranch(config);',
   `if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config,
        cuenv => logger.debug({branchName:config.branchName,cuenv}, "Upkeep cuenv preflight"))) {
