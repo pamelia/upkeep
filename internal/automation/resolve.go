@@ -53,7 +53,7 @@ func indirectUpgrades(base, head []byte) (*modfile.File, []string) {
 
 // Group direct consumers of the failed module with their release siblings.
 // The graph determines membership. Version candidates must already have been
-// discovered for this specific manifest and be old enough to propose.
+// discovered for this specific manifest with a valid publication time.
 func peers(f *modfile.File, graph, file, dep string, rows []candidateModule, now time.Time) map[string]string {
 	current := requirements(f)
 	family := func(name string) string {
@@ -72,7 +72,7 @@ func peers(f *modfile.File, graph, file, dep string, rows []candidateModule, now
 		for _, u := range row.Updates {
 			v := u.NewValue
 			stamp, err := time.Parse(time.RFC3339, u.ReleaseTimestamp)
-			if err != nil || stamp.After(now.Add(-48*time.Hour)) || (u.UpdateType != "minor" && u.UpdateType != "patch") || module.Check(name, v) != nil || semver.Prerelease(v) != "" || semver.Major(current[name]) != semver.Major(v) || semver.Compare(current[name], v) >= 0 {
+			if err != nil || stamp.After(now) || (u.UpdateType != "minor" && u.UpdateType != "patch") || module.Check(name, v) != nil || semver.Prerelease(v) != "" || semver.Major(current[name]) != semver.Major(v) || semver.Compare(current[name], v) >= 0 {
 				continue
 			}
 			if semver.Compare(v, eligible[name]) > 0 {

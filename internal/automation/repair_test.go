@@ -45,7 +45,10 @@ func TestRepairGraphBoundaries(t *testing.T) {
 		age         time.Duration
 		want        int
 	}{
-		{graph, "go.mod", 72 * time.Hour, 1}, {graph, "go.mod", 24 * time.Hour, 0}, {graph, "x/go.mod", 72 * time.Hour, 0}, {"", "go.mod", 72 * time.Hour, 0},
+		{graph, "go.mod", 72 * time.Hour, 1},
+		{graph, "go.mod", 0, 1},
+		{graph, "go.mod", -time.Second, 0},
+		{graph, "x/go.mod", 72 * time.Hour, 0}, {"", "go.mod", 72 * time.Hour, 0},
 	} {
 		got := peers(f, tc.graph, tc.file, targets[0], []candidateModule{row}, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).Add(tc.age))
 		if len(got) != tc.want {

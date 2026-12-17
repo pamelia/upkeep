@@ -73,8 +73,11 @@ operation. After lookup the planner examines npm lockfile peer constraints
 and groups eligible direct consumers with their dependency. It also checks
 up to three Python 3 minor candidates for slim-bookworm images with adjacent,
 fully hashed wheel-only requirements on Linux x86-64. Other packaging formats
-still rely on CI. Before pushing, artifact errors stop the branch. Standalone
-npm lockfiles with a packages map receive an offline strict `npm ci --dry-run`
+still rely on CI. Before pushing, artifact errors stop the branch.
+When an artifact fails within two hours of release on a new branch,
+continuous workers retry it on the next scan and continue with other branches.
+Standalone npm lockfiles with a packages map receive an offline strict
+`npm ci --dry-run`
 with lifecycle scripts disabled. This validation accepts public npm registry
 artifacts only. It does not install dependencies or execute application tests.
 Stale branch pruning is disabled in this mode so deferral preserves open PRs.
@@ -223,7 +226,7 @@ A batch uses one PR slot. All changes in it share one CI result and one
 observation window when eligible for promotion. Use `per-manifest` for
 automated delivery of several Go or npm updates in the same project.
 Changes spanning directories, unrelated file types or unverified deployment
-targets stay in review. Age requirements, exclusions, artifact checks and
+targets stay in review. Exclusions, artifact checks and
 the required CI gate still apply. Grouping does not make an incompatible
 version eligible. Existing PRs keep their original branches when switching
 modes. Review any overlapping PRs before merging a new batch.
@@ -391,13 +394,11 @@ Deployments across namespaces. The coordinator has no Kubernetes write access.
 2. On an isolated test repository and cluster, set propose to true. Check the
    actual PR author and signed commit, trigger passing and failing CI, and
    inspect coordinator logs. Renovate runs hourly, with at most two new PRs
-   per hour and five open per repository. It requests a 48-hour minimum
-   release age where metadata permits. The proposer receives one scoped
+   per hour and five open per repository. Releases are eligible on the first scan
+   that discovers them. The proposer receives one scoped
    installation token on a memory volume. Only its init container mounts
    the signing key. Repository Renovate settings and package scripts are ignored.
-   Go toolchain directives can reach manual review without a timestamp
-   because the stable Go download feed omits release dates. Module updates
-   still require timestamps. Renovate does not post commit statuses.
+   Renovate does not post commit statuses.
    GitHub Actions owns the required gate.
 3. Rehearse enableMerges. Test recovery separately for targets that support it. Confirm deployment
    health and the failure path, including a failed recovery gate and a
@@ -414,9 +415,9 @@ command output and file contents. A malformed or unfinished run fails the job.
 
 | Status | Meaning |
 | --- | --- |
-| `would-propose` | Renovate prepared files. The live queue still applies release age and PR limits. |
+| `would-propose` | Renovate prepared files. The live queue still applies PR limits. |
 | `blocked` | Renovate reported an artifact error such as a failed lockfile update. |
-| `held` | No commit was prepared, for example while waiting for release age. |
+| `held` | No commit was prepared. |
 
 Every preview says `ci: not-run`. A successful simulation cannot establish
 application compatibility. Look at the summary warning count before relying on
@@ -638,8 +639,9 @@ disables VCS fallback, toolchain downloads and workspace mode. Avoid enabling
 this for private modules whose names cannot be disclosed to a registry.
 
 Upkeep uses `go mod graph` to identify consumers and selects stable patch or
-minor updates already discovered for the same manifest at least 48 hours
-after release. It starts from the base requirements and runs `go mod tidy`.
+minor updates discovered for the same manifest as soon as they are published.
+Repair candidates need a valid release timestamp no later than the current time.
+Upkeep starts from the base requirements and runs `go mod tidy`.
 Go may select an intermediate upgrade instead of the newest broken pin.
 Only an increase over the base version qualifies. Project tests run in CI.
 
