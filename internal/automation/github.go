@@ -114,21 +114,10 @@ func (a App) installation(ctx context.Context, repo string, write bool) (api, er
 }
 
 func (a App) scoped(ctx context.Context, repo string, write, proposer, workflows bool) (api, error) {
-	if !repositoryName.MatchString(repo) {
-		return api{}, errors.New("invalid repository name")
-	}
-	var inst struct{ ID int64 }
-	if err := a.request(ctx, "GET", "/repos/"+repo+"/installation", nil, &inst); err != nil {
-		return api{}, err
-	}
-	if inst.ID == 0 {
-		return api{}, errors.New("missing installation")
-	}
 	level := "read"
 	if write {
 		level = "write"
 	}
-	_, name, _ := strings.Cut(repo, "/")
 	permissions := map[string]string{
 		"contents": level, "pull_requests": level, "checks": "read", "statuses": "read", "actions": "read",
 	}
@@ -139,6 +128,21 @@ func (a App) scoped(ctx context.Context, repo string, write, proposer, workflows
 	}
 	if write && workflows {
 		permissions["workflows"] = "write"
+	}
+	return a.authorize(ctx, repo, permissions)
+}
+
+func (a App) authorize(ctx context.Context, repo string, permissions map[string]string) (api, error) {
+	_, name, _ := strings.Cut(repo, "/")
+	if !repositoryName.MatchString(repo) {
+		return api{}, errors.New("invalid repository name")
+	}
+	var inst struct{ ID int64 }
+	if err := a.request(ctx, "GET", "/repos/"+repo+"/installation", nil, &inst); err != nil {
+		return api{}, err
+	}
+	if inst.ID == 0 {
+		return api{}, errors.New("missing installation")
 	}
 	payload := map[string]any{"repositories": []string{name}, "permissions": permissions}
 	var auth struct{ Token string }

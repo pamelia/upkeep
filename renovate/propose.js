@@ -49,6 +49,10 @@ module.exports = {
   packageRules: [
     ...config.packageRules,
     ...(options.packageRules || []),
+    ...(target?.Security?.PinDigests ? [
+      {matchDatasources:['docker'],pinDigests:true},
+      {matchManagers:['github-actions'],pinDigests:true},
+    ] : []),
     // CI changes need separate authority. Inline deployment overrides,
     // generated controllers and owned application images need their owner.
     ...(target?.Ecosystems.includes('github-actions') ? [] : [{matchManagers: ['github-actions'], enabled: false}]),

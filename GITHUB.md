@@ -252,3 +252,41 @@ both are available. Missing peer metadata and incompatible providers defer
 that update. For Python slim-bookworm Docker upgrades with exact hashed
 wheel requirements it tries up to three candidate minor versions. Other
 compatibility decisions rely on the repository's required CI checks.
+
+## Security policy
+
+The optional target settings below apply to GitHub jobs. Keep the target
+file under operator control. Changes invalidate previous merge approvals.
+
+```yaml
+security:
+  minimumAgeHours: 72
+  expediteAlerts: true
+  denyPackages: [example-untrusted-package]
+  pinDigests: true
+  npmKeys: []
+```
+
+An age greater than zero holds releases with missing or recent timestamps.
+Deny entries match exact dependency or registry names. Digest enforcement
+requires SHA-256 for Docker updates and full commit SHAs for GitHub Actions.
+Neither can be bypassed by an advisory.
+
+With `expediteAlerts`, grant the App read access to Dependabot alerts. The
+coordinator uses a separate read-only token and passes only matching fix
+metadata to the worker. It considers up to 1,000 open high or critical
+[alerts](https://docs.github.com/en/rest/dependabot/alerts) per scan. An exact
+first patched version for a direct dependency in the same manifest gets
+priority and skips the wait. This covers npm (including package-lock.json),
+Cargo, Go, Python and Actions when names and versions match exactly. It does
+not change your scan schedule, major version policy or required checks.
+
+For public npm projects, set `npmKeys` to a list of trusted base64 DER P-256
+public keys from the [registry signature format](https://docs.npmjs.com/about-registry-signatures/).
+Verify fingerprints independently and rotate the list as keys expire.
+The worker checks the registry signature over package identity and integrity,
+the exact tarball URL and the SHA-512 lock entry for each upgraded direct
+package and changed transitive package. Missing signatures, unavailable
+metadata and unsupported lock layouts hold the branch. Use a separate target
+for this policy when using other JavaScript lock formats. This verifies
+registry signatures, without making any claim about publisher provenance.

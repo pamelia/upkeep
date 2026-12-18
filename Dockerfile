@@ -66,7 +66,10 @@ function insert(path, marker, extra) {
   fs.writeFileSync(path, src.replace(marker, extra+'\n'+marker));
 }
 insert('updates/branchify.js', 'const groupBranches = new Set(updates.filter((u) => u.groupName).map((u) => u.branchName));',
-  `if (process.env.UPKEEP_GITHUB_POLICY) await (await import('/opt/upkeep/batches.js')).default.split(updates);`);
+  `if (process.env.UPKEEP_GITHUB_POLICY) {
+     (await import('/opt/upkeep/security.js')).default.filter(updates);
+     await (await import('/opt/upkeep/batches.js')).default.split(updates);
+   }`);
 insert('process/extract-update.js', 'const { branches, branchList } = await branchifyUpgrades(config, packageFiles);',
   `if (process.env.UPKEEP_GITHUB_POLICY) {
      const {GlobalConfig} = await import('../../../config/global.js');
@@ -74,6 +77,7 @@ insert('process/extract-update.js', 'const { branches, branchList } = await bran
      const revision = await scm.getBranchCommit(config.baseBranch);
      const target = (await import('/opt/upkeep/ecosystems.js')).default.plan(packageFiles,
        GlobalConfig.get('localDir'), revision);
+     await (await import('/opt/upkeep/security.js')).default.plan(target,packageFiles,readLocalFile);
      await (await import('/opt/upkeep/batches.js')).default.plan(config, packageFiles, target, revision, readLocalFile);
    }
    if (process.env.UPKEEP_CONTINUOUS === 'true') {
@@ -104,6 +108,11 @@ insert('update/branch/index.js', 'throw new Error(MANAGER_LOCKFILE_ERROR);',
    }`);
 insert('update/branch/index.js', 'commitSha = await commitFilesToBranch(config);',
   `if (process.env.UPKEEP_GITHUB_POLICY) {
+     if (!await (await import('/opt/upkeep/security.js')).default.permit(config)) {
+       logger.warn({branchName:config.branchName},"Upkeep security policy held proposal");
+       await scm.checkoutBranch(config.baseBranch);
+       return {branchExists,result:'no-work'};
+     }
      (await import('/opt/upkeep/github.js')).default.prepare(config);
    }
    if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config,
