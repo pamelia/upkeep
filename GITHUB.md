@@ -13,8 +13,9 @@ scheduler for each repository to avoid overlapping writes.
 
 Older automation chart targets without a mode retain their current behavior.
 Use separate Helm releases for GitOps and GitHub-only targets. Keep each
-repository under a single coordinator. GitHub-only jobs finish at merge. They
-do not watch releases, verify rollouts or roll back changes.
+repository under a single coordinator. By default GitHub-only jobs finish at merge. To gate subsequent merges on
+a deployment or release, configure [verification checks](VERIFICATION.md).
+The GitHub worker holds no deployment credentials and performs no rollback.
 
 ## Start in preview
 

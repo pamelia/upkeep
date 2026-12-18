@@ -32,10 +32,11 @@ type GitHubTarget struct {
 	RepairMode          string          `yaml:"repairMode"`
 	Propose             bool            `yaml:"propose"`
 	Merge               struct {
-		Enabled          bool     `yaml:"enabled"`
-		RequireAllChecks *bool    `yaml:"requireAllChecks"`
-		RequiredChecks   []string `yaml:"requiredChecks"`
-		AllowMajor       bool     `yaml:"allowMajor"`
+		VerificationChecks []string `yaml:"verificationChecks" json:",omitempty"`
+		Enabled            bool     `yaml:"enabled"`
+		RequireAllChecks   *bool    `yaml:"requireAllChecks"`
+		RequiredChecks     []string `yaml:"requiredChecks"`
+		AllowMajor         bool     `yaml:"allowMajor"`
 	} `yaml:"merge"`
 }
 
@@ -101,6 +102,11 @@ func (t *GitHubTarget) Validate() error {
 	}
 	if len(t.Merge.RequiredChecks) == 0 {
 		t.Merge.RequiredChecks = []string{"upgrade-gate"}
+	}
+	for i, n := range t.Merge.VerificationChecks {
+		if !t.Merge.Enabled || strings.TrimSpace(n) == "" || slices.Contains(t.Merge.VerificationChecks[:i], n) {
+			return errors.New("verification checks require enabled merges and unique names")
+		}
 	}
 	for i, n := range t.Merge.RequiredChecks {
 		if strings.TrimSpace(n) == "" || slices.Contains(t.Merge.RequiredChecks[:i], n) {

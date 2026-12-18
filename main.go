@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pamelia/upkeep/internal/automation"
+	"github.com/pamelia/upkeep/internal/verification"
 )
 
 type dependency struct {
@@ -81,11 +82,22 @@ upkeep repair      inspect failed proposals using inventory on stdin
 upkeep reconcile [CONFIG STATE_DIR]  check one promotion tick (defaults /settings/config.json /state)
 upkeep github validate|prepare CONFIG [OWNER/REPO]  validate or prepare a GitHub-only job
 upkeep github worker  run the prepared job without a signing key
+upkeep verify CONFIG SHA  verify a release or deployment without writing
+upkeep deploy CONFIG SHA  apply explicitly authorized deployments and verify
 Other commands include preview, propose, prepare, fetch, lookup`)
 			return nil
 		}
 	}
 	switch {
+	case len(args) == 3 && (args[0] == "verify" || args[0] == "deploy"):
+		file, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		return verification.Execute(ctx, file, args[2], args[0] == "deploy")
 	case len(args) > 0 && args[0] == "github":
 		return github(args[1:])
 	case len(args) == 1 && (args[0] == "run" || args[0] == "worker" || args[0] == "ready"):

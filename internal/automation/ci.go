@@ -162,6 +162,17 @@ func (a api) ciChecks(ctx context.Context, t GitHubTarget, sha string) (bool, er
 	return true, nil
 }
 
+// The previous deployment must have been observed on the current base before
+// advancing it again. Required PR checks still run independently on the head.
+func (a api) verifiedBase(ctx context.Context, t GitHubTarget, sha string) (bool, error) {
+	if len(t.Merge.VerificationChecks) == 0 {
+		return true, nil
+	}
+	t.Merge.RequiredChecks = t.Merge.VerificationChecks
+	t.Merge.RequireAllChecks = new(false)
+	return a.ciChecks(ctx, t, sha)
+}
+
 func (a App) mergeOne(ctx context.Context, read api, t GitHubTarget) error {
 	if t.Mode != "ci" || !t.Propose || !t.Merge.Enabled {
 		return nil
@@ -200,6 +211,10 @@ func (a App) mergeOne(ctx context.Context, read api, t GitHubTarget) error {
 		if !ok {
 			continue
 		}
+		if ok, err = read.verifiedBase(ctx, t, p.Base.SHA); err != nil || !ok {
+			slog.Info("waiting for deployment or release verification", "repository", repo, "sha", p.Base.SHA)
+			return err
+		}
 		write, err := a.scoped(ctx, repo, true, false, workflows)
 		if err != nil {
 			return err
@@ -213,6 +228,9 @@ func (a App) mergeOne(ctx context.Context, read api, t GitHubTarget) error {
 			return nil
 		}
 		if ok, err = read.ciChecks(ctx, t, p.Head.SHA); err != nil || !ok {
+			return err
+		}
+		if ok, err = read.verifiedBase(ctx, t, fresh.Base.SHA); err != nil || !ok {
 			return err
 		}
 		// The protected branch enforces required checks at GitHub's atomic write.
