@@ -1,0 +1,14 @@
+# Optional toolchain for GitHub-only targets using Cargo and Bun.
+ARG UPKEEP_IMAGE=upkeep:check
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
+FROM rust:1.100.1-slim-bookworm@sha256:2894403668800b13e1f4fb1bc7ef3e24698c7521f25881f689eca511ee1a961e AS rust
+ADD --checksum=sha256:536f9dbea3345fc386ec757dc4748d784b18075a246de00bc343a0c87b408f64 https://codeload.github.com/nix-community/bun2nix/tar.gz/0f2a1f0b6f42cebe3b149bf62d38754c5e0e9729 /src.tar.gz
+RUN mkdir /src && tar xzf /src.tar.gz --strip-components=1 -C /src && \
+    cargo install --locked --path /src/programs/bun2nix --root /tools && \
+    mkdir -p /tools/lib && cp "$(rustup which cargo)" "$(rustup which rustc)" /tools/bin && \
+    cp "$(rustc --print sysroot)"/lib/*.so* /tools/lib
+FROM ${UPKEEP_IMAGE}
+COPY --from=rust /tools/bin/ /usr/local/bin/
+COPY --from=rust /tools/lib/ /usr/local/lib/
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN cargo --version && rustc --version && bun --version && bun2nix --version

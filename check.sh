@@ -348,3 +348,5 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
   test "$(head -1 /tmp/result)" = queue
   if grep -q scan /tmp/result; then exit 1; fi
   echo "Maintenance ran between scan slots"'
+
+./test/github.sh

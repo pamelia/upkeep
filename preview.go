@@ -212,6 +212,7 @@ func preview() error {
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=/tmp", "LOG_LEVEL=debug", "LOG_FORMAT=json",
 		"GOPROXY=https://proxy.golang.org", "UPKEEP_REPOSITORY=" + repo,
+		"UPKEEP_GITHUB_POLICY=" + os.Getenv("UPKEEP_GITHUB_POLICY"),
 		"UPKEEP_BATCH_MODE=" + os.Getenv("UPKEEP_BATCH_MODE"),
 		"UPKEEP_CUENV_PREFLIGHT=" + os.Getenv("UPKEEP_CUENV_PREFLIGHT"),
 		"UPKEEP_CONTINUOUS=" + os.Getenv("UPKEEP_CONTINUOUS"), "UPKEEP_PROPOSE=false", "RENOVATE_DRY_RUN=full", "RENOVATE_CONFIG_FILE=" + config,

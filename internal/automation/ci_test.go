@@ -1,0 +1,169 @@
+package automation
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestGitHubTargets(t *testing.T) {
+	const baseConfig = "targets:\n  - repository: example/service\n    branch: main\n    mode: propose\n    ecosystems: [cargo, bun]\n"
+	cfg, err := ReadGitHubTargets(strings.NewReader(baseConfig))
+	if err != nil || len(cfg) != 1 || cfg[0].Propose || cfg[0].Merge.Enabled || cfg[0].Merge.RequiredChecks[0] != "upgrade-gate" {
+		t.Fatalf("defaults: %+v %v", cfg, err)
+	}
+	for _, extra := range []string{"merge: {enabled: true}", "enableMerge: true", "repairMode: propose", "batchMode: typo", "schedule: '* * * * *'", "branch: other", "\n---\ntargets: []", "\n  - {repository: EXAMPLE/service, branch: main, mode: ci, ecosystems: [npm]}"} {
+		if _, err := ReadGitHubTargets(strings.NewReader(baseConfig + "    " + extra)); err == nil {
+			t.Errorf("accepted %q", extra)
+		}
+	}
+	for _, bad := range []string{"gitops", "ci-only", ""} {
+		if _, err = ReadGitHubTargets(strings.NewReader(strings.Replace(baseConfig, "propose", bad, 1))); err == nil {
+			t.Errorf("accepted mode %s", bad)
+		}
+	}
+}
+
+type ciTransport struct {
+	*fixture
+	scenario    string
+	target      GitHubTarget
+	tokenScopes []object
+	tipReads    int
+}
+
+func (f *ciTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	respond := func(value any) (*http.Response, error) {
+		data, _ := json.Marshal(value)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	}
+	switch strings.TrimPrefix(req.URL.Path, "/repos/"+repo) {
+	case "":
+		return respond(object{"default_branch": "main"})
+	case "/app/installations/42/access_tokens":
+		var b object
+		if err := json.NewDecoder(req.Body).Decode(&b); err != nil {
+			f.t.Fatal(err)
+		}
+		scope := b["permissions"].(object)
+		f.tokenScopes = append(f.tokenScopes, scope)
+		return respond(object{"token": scope["contents"]})
+	case "/git/ref/heads/main":
+		f.tipReads++
+		if f.scenario == "base moved" && f.tipReads > 1 {
+			return respond(object{"object": object{"sha": merged}})
+		}
+	case "/commits/" + head:
+		msg := "chore(deps): update dependencies\n\nDependency policy " + f.target.PolicyID()
+		filename := "Cargo.lock"
+		if f.scenario == "source" {
+			filename = "src/main.rs"
+		}
+		if f.scenario == "unsigned policy" {
+			msg = "chore(deps): update dependencies"
+		}
+		if f.scenario == "workflow" {
+			filename = ".github/workflows/check.yml"
+		}
+		return respond(object{"files": []changedFile{{filename, "modified"}}, "sha": head, "author": object{"login": "demo[bot]"}, "commit": object{"message": msg, "verification": object{"verified": !f.unsigned}}, "parents": []object{{"sha": base}}})
+	case "/commits/" + head + "/status":
+		state := "success"
+		if f.scenario == "status failed" {
+			state = "failure"
+		}
+		return respond(object{"sha": head, "state": state, "total_count": 1, "statuses": []object{{"state": state}}})
+	case "/commits/" + head + "/check-runs":
+		if f.scenario == "duplicate" || f.scenario == "extra pending" || f.scenario == "truncated" {
+			run := object{"name": "upgrade-gate", "head_sha": head, "app": object{"id": 15368}, "status": "completed", "conclusion": "success"}
+			other := run
+			if f.scenario == "extra pending" {
+				other = object{"name": "integration", "head_sha": head, "status": "in_progress"}
+			}
+			n := 2
+			if f.scenario == "truncated" {
+				n++
+			}
+			return respond(object{"total_count": n, "check_runs": []object{run, other}})
+		}
+	case "/pulls/1/merge":
+		var b object
+		if err := json.NewDecoder(req.Body).Decode(&b); err != nil || b["sha"] != head || b["merge_method"] != "squash" || req.Header.Get("Authorization") != "Bearer write" {
+			f.t.Fatal("unsafe merge")
+		}
+		f.merges++
+		return respond(object{"merged": true, "sha": merged})
+	}
+	return f.fixture.RoundTrip(req)
+}
+
+func TestGitHubJob(t *testing.T) {
+	for _, scenario := range []string{"green", "workflow", "preview", "propose", "unsigned", "unsigned policy", "stale", "fork", "failing", "missing", "wrong SHA", "untrusted", "rerun", "source", "base moved", "status failed", "duplicate", "extra pending", "truncated", "selected only"} {
+		t.Run(scenario, func(t *testing.T) {
+			target := GitHubTarget{Repository: repo, Branch: "main", Mode: "ci", Propose: true, Ecosystems: []string{"cargo"}}
+			target.Merge.Enabled = true
+			f := &ciTransport{fixture: setup(t), scenario: scenario}
+			f.r.app.client.Transport = f
+			switch scenario {
+			case "preview":
+				target.Propose = false
+				target.Merge.Enabled = false
+			case "propose":
+				target.Mode = "propose"
+				target.Merge.Enabled = false
+			case "workflow":
+				target.Ecosystems = []string{"github-actions"}
+			case "unsigned":
+				f.unsigned = true
+			case "stale":
+				f.tip = merged
+			case "fork":
+				f.actor = "stranger"
+			case "failing":
+				f.conclusion = "failure"
+			case "missing":
+				f.missingGate = true
+			case "wrong SHA":
+				f.checkSHA = merged
+			case "untrusted":
+				f.appID = 1
+			case "rerun":
+				f.failedRecheck = true
+			case "selected only":
+				target.Merge.RequireAllChecks = new(false)
+				f.scenario = "extra pending"
+			}
+			if err := target.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			f.target = target
+			dir := t.TempDir()
+			if err := f.r.app.PrepareGitHub(context.Background(), target, dir); err != nil {
+				t.Fatal(err)
+			}
+			if (f.merges == 1) != (scenario == "green" || scenario == "workflow" || scenario == "selected only") {
+				t.Fatalf("merges=%d", f.merges)
+			}
+			for _, scope := range f.tokenScopes {
+				if (scope["workflows"] == "write") != (scenario == "workflow" && scope["contents"] == "write") {
+					t.Fatalf("workflow scope: %v", scope)
+				}
+				if scenario == "preview" && scope["contents"] != "read" {
+					t.Fatal("preview has write token")
+				}
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "target.json"))
+			var got GitHubTarget
+			if err != nil || json.Unmarshal(data, &got) != nil || got.PolicyID() != target.PolicyID() {
+				t.Fatal("worker policy mismatch")
+			}
+			if err := f.r.app.PrepareGitHub(context.Background(), target, dir); err == nil {
+				t.Fatal("reused token directory")
+			}
+		})
+	}
+}

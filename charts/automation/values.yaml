@@ -18,6 +18,9 @@ journalClaim: ""
 cuenvPreflight: false
 # Release packages fill in the scanned runner digest when available.
 cuenvRunnerImage: ""
+# Omitted mode or mode: gitops retains the existing Flux paths. For a separate
+# GitHub-only release, use mode: propose or ci with the per-target settings in
+# examples/github/targets.yaml. The worker must include all selected tools.
 targets: []
 # Opt into one Recreate Deployment in place of CronJobs.
 continuous: false

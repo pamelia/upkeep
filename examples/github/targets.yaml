@@ -1,0 +1,14 @@
+targets:
+  - repository: example/service
+    branch: main
+    mode: ci
+    schedule: "17 * * * *"
+    batchMode: per-manifest
+    ecosystems: [cargo, bun, dockerfile]
+    bunNix: true
+    propose: false
+    merge:
+      enabled: false
+      requiredChecks: [upgrade-gate]
+      requireAllChecks: true
+      allowMajor: false

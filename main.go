@@ -79,11 +79,15 @@ func run(args []string) error {
 upkeep scan [DIR]  discover dependencies in a prepared source (default /work)
 upkeep repair      inspect failed proposals using inventory on stdin
 upkeep reconcile [CONFIG STATE_DIR]  check one promotion tick (defaults /settings/config.json /state)
+upkeep github validate|prepare CONFIG [OWNER/REPO]  validate or prepare a GitHub-only job
+upkeep github worker  run the prepared job without a signing key
 Other commands include preview, propose, prepare, fetch, lookup`)
 			return nil
 		}
 	}
 	switch {
+	case len(args) > 0 && args[0] == "github":
+		return github(args[1:])
 	case len(args) == 1 && (args[0] == "run" || args[0] == "worker" || args[0] == "ready"):
 		return service(args[0])
 	case len(args) == 1 && args[0] == "propose":

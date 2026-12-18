@@ -1,0 +1,41 @@
+name: Upkeep
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upkeep
+  cancel-in-progress: false
+
+jobs:
+  dependencies:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: examples/github
+      - name: Run a single GitHub-only job
+        env:
+          TARGET: ${{ vars.UPKEEP_TARGET }}
+          UPKEEP_IMAGE: ${{ vars.UPKEEP_IMAGE }}
+          APP_ID: ${{ vars.UPKEEP_APP_ID }}
+          APP_SLUG: ${{ vars.UPKEEP_APP_SLUG }}
+          PRIVATE_KEY: ${{ secrets.UPKEEP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$UPKEEP_IMAGE" =~ ^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
+          umask 077
+          APP_DIR=$(mktemp -d)
+          export APP_DIR
+          trap 'rm -rf "$APP_DIR"' EXIT
+          printf '%s' "$APP_ID" > "$APP_DIR/app-id"
+          printf '%s' "$APP_SLUG" > "$APP_DIR/slug"
+          printf '%s' "$PRIVATE_KEY" > "$APP_DIR/private-key.pem"
+          unset PRIVATE_KEY
+          examples/github/run.sh
