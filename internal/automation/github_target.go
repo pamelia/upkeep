@@ -19,16 +19,18 @@ import (
 // GitHubTarget deliberately has no Flux identity, probes or recovery options.
 // GitOps targets continue to use Target and the persistent journal.
 type GitHubTarget struct {
-	Repository string   `yaml:"repository"`
-	Branch     string   `yaml:"branch"`
-	Mode       string   `yaml:"mode"`
-	Schedule   string   `yaml:"schedule"`
-	BatchMode  string   `yaml:"batchMode"`
-	Ecosystems []string `yaml:"ecosystems"`
-	BunNix     bool     `yaml:"bunNix"`
-	RepairMode string   `yaml:"repairMode"`
-	Propose    bool     `yaml:"propose"`
-	Merge      struct {
+	Repository          string     `yaml:"repository"`
+	Branch              string     `yaml:"branch"`
+	Mode                string     `yaml:"mode"`
+	Schedule            string     `yaml:"schedule"`
+	SplitFailedBatches  bool       `yaml:"splitFailedBatches" json:",omitempty"`
+	CompatibilityGroups [][]string `yaml:"compatibilityGroups" json:",omitempty"`
+	BatchMode           string     `yaml:"batchMode"`
+	Ecosystems          []string   `yaml:"ecosystems"`
+	BunNix              bool       `yaml:"bunNix"`
+	RepairMode          string     `yaml:"repairMode"`
+	Propose             bool       `yaml:"propose"`
+	Merge               struct {
 		Enabled          bool     `yaml:"enabled"`
 		RequireAllChecks *bool    `yaml:"requireAllChecks"`
 		RequiredChecks   []string `yaml:"requiredChecks"`
@@ -57,6 +59,19 @@ func (t *GitHubTarget) Validate() error {
 	}
 	if !slices.Contains([]string{"individual", "per-manifest", "all"}, t.BatchMode) {
 		return errors.New("invalid batchMode")
+	}
+	if t.SplitFailedBatches && (t.BatchMode == "individual" || !t.Merge.Enabled) {
+		return errors.New("batch splitting requires grouped updates and CI merges")
+	}
+	for _, group := range t.CompatibilityGroups {
+		if !t.SplitFailedBatches || len(group) < 2 {
+			return errors.New("compatibility groups require splitting and at least two package names")
+		}
+		for i, name := range group {
+			if strings.TrimSpace(name) == "" || slices.Contains(group[:i], name) {
+				return errors.New("invalid or duplicate compatibility group member")
+			}
+		}
 	}
 	if len(t.Ecosystems) == 0 {
 		return errors.New("specify at least one ecosystem")
@@ -158,7 +173,19 @@ func (a App) PrepareGitHub(ctx context.Context, t GitHubTarget, dir string) erro
 	if err != nil {
 		return err
 	}
-	for name, contents := range map[string]string{"token": auth.token, "bot": a.slug + "[bot]", "target.json": string(data)} {
+	files := map[string]string{"token": auth.token, "bot": a.slug + "[bot]", "target.json": string(data)}
+	if t.SplitFailedBatches {
+		failed, err := read.failedBatches(ctx, t, files["bot"])
+		if err != nil {
+			return err
+		}
+		evidence, err := json.Marshal(failed)
+		if err != nil {
+			return err
+		}
+		files["failed.json"] = string(evidence)
+	}
+	for name, contents := range files {
 		f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err

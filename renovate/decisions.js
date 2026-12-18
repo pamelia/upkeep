@@ -259,4 +259,4 @@ function permit(config, reportCuenv) {
   }
   return result === 'ready';
 }
-module.exports={open,plan,permit,peers,pins,wheel,validate,remember,recent,npmPlan,pythonPlan};
+module.exports={metadata,open,plan,permit,peers,pins,wheel,validate,remember,recent,npmPlan,pythonPlan};

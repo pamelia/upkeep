@@ -85,5 +85,6 @@ function plan(files,root,base) {
   if (target.Ecosystems.includes('cuenv')) {
     module.exports.source = require('./preflight.js').checkout(root,base);
   }
+  return target;
 }
 module.exports = {options, managers, select, plan, syncRuntime, runtimeDigest, cueModules};

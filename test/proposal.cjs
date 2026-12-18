@@ -36,7 +36,8 @@ tasks: preflight: {
 const refresh = process.env.FIXTURE === 'refresh';
 const freshBlocked = process.env.FIXTURE === 'fresh-blocked';
 const blocked = freshBlocked || process.env.FIXTURE === 'blocked';
-const batch = ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
+const split = process.env.FIXTURE === 'split';
+const batch = split || ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
 const all = process.env.FIXTURE === 'all';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
 if (batch) original.dependencies['another-dep']='1.0.0';
@@ -72,6 +73,15 @@ git('clone', '-q', '--bare', '.', '/tmp/example/service.git');
 process.chdir('/tmp/example/service.git');
 git('config', 'http.receivepack', 'true');
 const sha = git('rev-parse', 'main');
+if (split) {
+  fs.writeFileSync('/run/upkeep/token','ghs_localfixture');
+  fs.writeFileSync('/run/upkeep/target.json',JSON.stringify({Repository:'example/service',Branch:'main',
+    Mode:'ci',Propose:true,Ecosystems:['npm'],Merge:{Enabled:true},SplitFailedBatches:true}));
+  const items = [['test-dep','1.0.2','patch'],['another-dep','1.1.0','minor']].map(([depName,newValue,updateType])=>
+    ({manager:'npm',packageFile:'package.json',currentValue:'1.0.0',depName,newValue,newVersion:newValue,updateType}));
+  const key = require('/opt/upkeep/batches.js').id(items);
+  fs.writeFileSync('/run/upkeep/failed.json',JSON.stringify({[key]:sha}));
+}
 const viewer = {login: 'unit[bot]', databaseId: 42};
 const repository = {
   id: 'fixture', nameWithOwner: 'example/service',
@@ -156,11 +166,13 @@ const server = http.createServer(async (req, res) => {
   // The actual Git transport has already pushed the candidate to a temporary
   // ref. Reuse its tree and SHA in place of GitHub's signed commit.
   if (path === '/git/trees' || path === '/git/commits') {
-    const commit = git('rev-list', '--all', '--not', 'main').split('\n')[0];
+    const commit = git('rev-list', '--all', '--not', 'main',
+      ...pulls.map(p=>p.head.split(':')[1])).split('\n')[0];
     const tree = git('rev-parse', commit + '^{tree}');
     if (path === '/git/trees') return respond({sha: tree}, 201);
     assert.deepEqual(body.parents, [sha]);
     assert.equal(body.tree, tree);
+    if (split) assert.match(body.message.trim(), /^chore\(deps\): update dependencies\n\nDependency policy abcdef\nBatch [a-f0-9]{64}$/);
     if (bun) assert.match(body.message.trim(), /^chore\(deps\): update dependencies\n\nDependency policy [a-f0-9]{64}$/);
     if (process.env.FIXTURE === 'github') assert.equal(body.message.trim(), 'chore(deps): update dependencies\n\nDependency policy abcdef');
     return respond({sha: commit}, 201);
@@ -281,6 +293,19 @@ server.listen(8899, '127.0.0.1', async () => {
         assert.ok(!fs.existsSync('/tmp/decisions.jsonl'));
       } else assert.match(fs.readFileSync('/tmp/decisions.jsonl','utf8'), /lockfile/);
       console.log('Blocked broken artifact before Git and PR writes');
+      return;
+    }
+    if (split) {
+      assert.equal(pulls.length,2,JSON.stringify(pulls.map(p=>p.head)));
+      const upgraded = pulls.map(pr=>{
+        const ref=pr.head.split(':')[1];
+        assert.match(ref,/^mp\/upkeep\/split-[0-9a-f]{24}$/);
+        const deps=JSON.parse(git('show',ref+':package.json')).dependencies;
+        const lock=JSON.parse(git('show',ref+':package-lock.json')).packages;
+        for (const [name,v] of Object.entries(deps)) assert.equal(lock['node_modules/'+name].version,v);
+        return Object.keys(deps).filter(k=>deps[k]!=='1.0.0');
+      });
+      assert.deepEqual(upgraded.sort(),[['another-dep'],['test-dep']]);
       return;
     }
     assert.equal(pulls.length, 1);

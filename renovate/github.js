@@ -40,6 +40,7 @@ function prepare(config, target = JSON.parse(fs.readFileSync('/run/upkeep/target
     ecosystems.managers(target.Ecosystems).includes(u.manager === 'regex' ? 'custom.regex' : u.manager) && types.includes(u.updateType))) return;
   // The coordinator verifies this exact signed message, parent and changed paths.
   config.commitMessage = 'chore(deps): update dependencies\n\nDependency policy ' + process.env.UPKEEP_GITHUB_POLICY;
+  if (target.SplitFailedBatches) config.commitMessage += '\nBatch '+require('./batches.js').id(config.upgrades);
   config.commitTrailers = [];
 }
 module.exports = {prepare};
