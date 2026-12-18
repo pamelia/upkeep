@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/pamelia/upkeep/compare/v1.10.0...v1.11.0) (2026-12-18)
+
+
+### Features
+
+* **security:** enforce release age, digest pins and npm registry signatures ([e7e5ea6](https://github.com/pamelia/upkeep/commit/e7e5ea6f90533bbbffad2cf4f8c753e48606906e))
+
 ## [1.10.0](https://github.com/pamelia/upkeep/compare/v1.9.0...v1.10.0) (2026-12-18)
 
 
