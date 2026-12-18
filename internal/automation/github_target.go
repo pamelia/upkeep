@@ -19,17 +19,18 @@ import (
 // GitHubTarget deliberately has no Flux identity, probes or recovery options.
 // GitOps targets continue to use Target and the persistent journal.
 type GitHubTarget struct {
-	Repository          string     `yaml:"repository"`
-	Branch              string     `yaml:"branch"`
-	Mode                string     `yaml:"mode"`
-	Schedule            string     `yaml:"schedule"`
-	SplitFailedBatches  bool       `yaml:"splitFailedBatches" json:",omitempty"`
-	CompatibilityGroups [][]string `yaml:"compatibilityGroups" json:",omitempty"`
-	BatchMode           string     `yaml:"batchMode"`
-	Ecosystems          []string   `yaml:"ecosystems"`
-	BunNix              bool       `yaml:"bunNix"`
-	RepairMode          string     `yaml:"repairMode"`
-	Propose             bool       `yaml:"propose"`
+	Security            *SecurityPolicy `yaml:"security" json:",omitempty"`
+	Repository          string          `yaml:"repository"`
+	Branch              string          `yaml:"branch"`
+	Mode                string          `yaml:"mode"`
+	Schedule            string          `yaml:"schedule"`
+	SplitFailedBatches  bool            `yaml:"splitFailedBatches" json:",omitempty"`
+	CompatibilityGroups [][]string      `yaml:"compatibilityGroups" json:",omitempty"`
+	BatchMode           string          `yaml:"batchMode"`
+	Ecosystems          []string        `yaml:"ecosystems"`
+	BunNix              bool            `yaml:"bunNix"`
+	RepairMode          string          `yaml:"repairMode"`
+	Propose             bool            `yaml:"propose"`
 	Merge               struct {
 		Enabled          bool     `yaml:"enabled"`
 		RequireAllChecks *bool    `yaml:"requireAllChecks"`
@@ -79,6 +80,11 @@ func (t *GitHubTarget) Validate() error {
 	for i, m := range t.Ecosystems {
 		if !slices.Contains([]string{"cargo", "bun", "npm", "gomod", "dockerfile", "github-actions", "python", "terraform", "opentofu", "compose", "helm", "pnpm", "yarn", "nix", "cue", "cuenv"}, m) || slices.Contains(t.Ecosystems[:i], m) {
 			return fmt.Errorf("unknown or duplicate ecosystem %q", m)
+		}
+	}
+	if t.Security != nil {
+		if err := t.Security.validate(*t); err != nil {
+			return err
 		}
 	}
 	if t.BunNix && !slices.Contains(t.Ecosystems, "bun") {
@@ -160,6 +166,18 @@ func (a App) PrepareGitHub(ctx context.Context, t GitHubTarget, dir string) erro
 	if repo.Default != t.Branch {
 		return errors.New("target branch must match the GitHub default branch")
 	}
+	files := map[string]string{}
+	if t.Security != nil && t.Security.ExpediteAlerts {
+		fixes, err := a.fixes(ctx, t.Repository)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(fixes)
+		if err != nil {
+			return err
+		}
+		files["fixes.json"] = string(data)
+	}
 	if t.Merge.Enabled {
 		if err = a.mergeOne(ctx, read, t); err != nil {
 			return err
@@ -173,7 +191,7 @@ func (a App) PrepareGitHub(ctx context.Context, t GitHubTarget, dir string) erro
 	if err != nil {
 		return err
 	}
-	files := map[string]string{"token": auth.token, "bot": a.slug + "[bot]", "target.json": string(data)}
+	files["token"], files["bot"], files["target.json"] = auth.token, a.slug+"[bot]", string(data)
 	if t.SplitFailedBatches {
 		failed, err := read.failedBatches(ctx, t, files["bot"])
 		if err != nil {

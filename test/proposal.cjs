@@ -37,7 +37,8 @@ const refresh = process.env.FIXTURE === 'refresh';
 const freshBlocked = process.env.FIXTURE === 'fresh-blocked';
 const blocked = freshBlocked || process.env.FIXTURE === 'blocked';
 const split = process.env.FIXTURE === 'split';
-const batch = split || ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
+const security = ['cooldown','expedite'].includes(process.env.FIXTURE);
+const batch = split || security || ['per-manifest','all','batch-preview'].includes(process.env.FIXTURE);
 const all = process.env.FIXTURE === 'all';
 const original = {name: 'service', version: '1.0.0', dependencies: {'test-dep': '1.0.0'}};
 if (batch) original.dependencies['another-dep']='1.0.0';
@@ -73,14 +74,20 @@ git('clone', '-q', '--bare', '.', '/tmp/example/service.git');
 process.chdir('/tmp/example/service.git');
 git('config', 'http.receivepack', 'true');
 const sha = git('rev-parse', 'main');
-if (split) {
+const expectedBatches=new Map();
+if (split || security) {
   fs.writeFileSync('/run/upkeep/token','ghs_localfixture');
   fs.writeFileSync('/run/upkeep/target.json',JSON.stringify({Repository:'example/service',Branch:'main',
-    Mode:'ci',Propose:true,Ecosystems:['npm'],Merge:{Enabled:true},SplitFailedBatches:true}));
+    Mode:'ci',Propose:true,Ecosystems:['npm'],Merge:{Enabled:true},SplitFailedBatches:true,
+    Security:security ? {MinimumAgeHours:72,ExpediteAlerts:true} : undefined}));
+  if (security) fs.writeFileSync('/run/upkeep/fixes.json',JSON.stringify(process.env.FIXTURE==='expedite' ?
+    [{Ecosystem:'npm',Name:'test-dep',Manifest:'package-lock.json',Version:'1.0.2'}] : []));
   const items = [['test-dep','1.0.2','patch'],['another-dep','1.1.0','minor']].map(([depName,newValue,updateType])=>
     ({manager:'npm',packageFile:'package.json',currentValue:'1.0.0',depName,newValue,newVersion:newValue,updateType}));
-  const key = require('/opt/upkeep/batches.js').id(items);
-  fs.writeFileSync('/run/upkeep/failed.json',JSON.stringify({[key]:sha}));
+  const {id}=require('/opt/upkeep/batches.js');
+  const expected=split ? items.map(u=>[u]) : [process.env.FIXTURE==='cooldown' ? items.slice(1) : items];
+  for (const group of expected) expectedBatches.set(id(group),group.map(u=>u.depName).sort());
+  fs.writeFileSync('/run/upkeep/failed.json',JSON.stringify(split ? {[id(items)]:sha} : {}));
 }
 const viewer = {login: 'unit[bot]', databaseId: 42};
 const repository = {
@@ -172,7 +179,14 @@ const server = http.createServer(async (req, res) => {
     if (path === '/git/trees') return respond({sha: tree}, 201);
     assert.deepEqual(body.parents, [sha]);
     assert.equal(body.tree, tree);
-    if (split) assert.match(body.message.trim(), /^chore\(deps\): update dependencies\n\nDependency policy abcdef\nBatch [a-f0-9]{64}$/);
+    if (split || security) {
+      const match = /^chore\(deps\): update dependencies\n\nDependency policy abcdef\nBatch ([a-f0-9]{64})$/.exec(body.message.trim());
+      assert.ok(match,'missing signed batch identity');
+      const deps=JSON.parse(git('show',commit+':package.json')).dependencies;
+      const names=Object.keys(deps).filter(k=>deps[k]!==original.dependencies[k]).sort();
+      assert.deepEqual(names,expectedBatches.get(match[1]));
+      expectedBatches.delete(match[1]);
+    }
     if (bun) assert.match(body.message.trim(), /^chore\(deps\): update dependencies\n\nDependency policy [a-f0-9]{64}$/);
     if (process.env.FIXTURE === 'github') assert.equal(body.message.trim(), 'chore(deps): update dependencies\n\nDependency policy abcdef');
     return respond({sha: commit}, 201);
@@ -293,6 +307,15 @@ server.listen(8899, '127.0.0.1', async () => {
         assert.ok(!fs.existsSync('/tmp/decisions.jsonl'));
       } else assert.match(fs.readFileSync('/tmp/decisions.jsonl','utf8'), /lockfile/);
       console.log('Blocked broken artifact before Git and PR writes');
+      return;
+    }
+    if (split || security) assert.equal(expectedBatches.size,0,'missing expected signed update');
+    if (security) {
+      assert.equal(pulls.length,1);
+      const ref=pulls[0].head.split(':')[1];
+      const lock=JSON.parse(git('show',ref+':package-lock.json')).packages;
+      assert.equal(lock['node_modules/another-dep'].version,'1.1.0');
+      assert.equal(lock['node_modules/test-dep'].version,process.env.FIXTURE==='cooldown'?'1.0.0':latest);
       return;
     }
     if (split) {
