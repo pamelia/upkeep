@@ -1,5 +1,6 @@
 // Runs inside the pinned Renovate branch writer, after lockfile generation.
 // Never invoke a repository script or evaluate a project flake.
+const ecosystems = require('./ecosystems.js');
 const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const {tmpdir} = require('node:os');
@@ -20,6 +21,7 @@ function generate(lock) {
 
 function prepare(config, target = JSON.parse(fs.readFileSync('/run/upkeep/target.json', 'utf8'))) {
   if (config.artifactErrors?.length) throw Error('incomplete dependency artifacts');
+  if (target.Ecosystems.includes('cuenv')) ecosystems.syncRuntime(config,ecosystems.source);
   if (target.BunNix) {
     const locks = config.updatedArtifacts.filter(f => /(^|\/)bun\.lockb?$/.test(f.path));
     if (locks.length) {
@@ -35,7 +37,7 @@ function prepare(config, target = JSON.parse(fs.readFileSync('/run/upkeep/target
   const types = ['minor','patch','digest','pin','pinDigest'];
   if (target.Merge.AllowMajor) types.push('major');
   if (!config.upgrades?.length || !config.upgrades.every(u =>
-    target.Ecosystems.includes(u.manager) && types.includes(u.updateType))) return;
+    ecosystems.managers(target.Ecosystems).includes(u.manager === 'regex' ? 'custom.regex' : u.manager) && types.includes(u.updateType))) return;
   // The coordinator verifies this exact signed message, parent and changed paths.
   config.commitMessage = 'chore(deps): update dependencies\n\nDependency policy ' + process.env.UPKEEP_GITHUB_POLICY;
   config.commitTrailers = [];

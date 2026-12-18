@@ -10,7 +10,7 @@ Group=upkeep
 RuntimeDirectory=upkeep
 RuntimeDirectoryMode=0700
 ExecStart=/usr/local/bin/upkeep github worker
-Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PATH=/opt/js/node_modules/.bin:/opt/python/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WorkingDirectory=/tmp
 PrivateTmp=true
 NoNewPrivileges=true

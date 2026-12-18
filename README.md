@@ -1,8 +1,10 @@
 # Upkeep
 
-Upkeep runs scheduled dependency checks for GitHub repositories. It discovers
-Go modules, npm, Bun, Cargo, workflows, Flux charts and container images, prepares dependency
-PRs with Renovate and uses your project’s CI to check compatibility.
+Upkeep checks GitHub repositories on a schedule, prepares dependency PRs
+with Renovate and uses your project’s CI to check compatibility. It covers
+Go, npm, Bun, Cargo, GitHub Actions, Flux charts and container images.
+[GitHub jobs](GITHUB.md) also support Python, Terraform and OpenTofu,
+Compose, Helm, pnpm, Yarn, Nix and CUE or cuenv modules.
 
 | Mode | Writes to GitHub | What you get |
 | --- | --- | --- |

@@ -11,7 +11,7 @@ git -C "$repo" archive "$revision" | tar -xf - -C "$work/source"
 cd "$root"
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     -v "$work/source:/source:ro" -w /source \
-    -v "$root/renovate/config.js:/config.js:ro" -e RENOVATE_CONFIG_FILE=/config.js \
+    -v "$root/renovate:/opt/upkeep:ro" -e RENOVATE_CONFIG_FILE=/opt/upkeep/config.js \
     -e LOG_LEVEL=info -e LOG_FORMAT=json \
     ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69 |
     go run . "$revision"

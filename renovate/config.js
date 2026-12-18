@@ -10,7 +10,8 @@ module.exports = {
   ignorePaths: ['**/*.sops.{yaml,yml}', '**/node_modules/**', '**/vendor/**'],
   flux: { managerFilePatterns: ['/\\.ya?ml$/'] },
   kubernetes: { managerFilePatterns: ['/\\.ya?ml$/'] },
-  customManagers: [{
+  nix: {enabled:true},
+  customManagers: [require('./ecosystems.js').cueModules, {
     customType: 'regex',
     description: 'Tagged container images in inline Kustomize JSON patches',
     managerFilePatterns: ['/(^|\\/)kustomization\\.ya?ml$/'],

@@ -175,7 +175,7 @@ cluster roles, coordinator or PVC. GitHub-only settings belong on the target.
 ## Policy and limitations
 
 - Choose `gomod`, `npm`, `bun`, `cargo`, `dockerfile` and/or `github-actions`.
-  Only the listed Renovate managers run. Use `individual`, `per-manifest`
+  See [additional ecosystems](#additional-ecosystems) for more managers. Only the selected managers run. Use `individual`, `per-manifest`
   or `all` for batching. For multiple Cargo workspaces with coupled exact
   pins, test `all` in preview. An entire batch must qualify for merging.
 - `bunNix: true` converts a changed root text `bun.lock` with the pinned
@@ -198,3 +198,29 @@ cluster roles, coordinator or PVC. GitHub-only settings belong on the target.
   the named checks and repository protection rules. The job considers the
   oldest 100 open PRs on the branch and holds results over 100 checks,
   statuses or changed files. GitHub enforces branch protection at merge.
+
+## Additional ecosystems
+
+Build the optional tools image after the GitHub worker with
+`docker build -f Dockerfile.ecosystems -t upkeep:ecosystems .` and use its
+digest for GitHub-only targets. The image includes uv, Poetry, Helm, pnpm,
+Yarn Classic and Nix. The job still has a read-only root filesystem. Only
+enable package managers for trusted sources. Private index authentication,
+project-provided plugins and scripts are outside this configuration.
+
+| Ecosystem | Dependency inputs and lock handling |
+| --- | --- |
+| `python` | Python requirements, pyproject.toml, uv.lock and poetry.lock. For hashed requirements, exact unqualified PyPI pins get the release's non-yanked SHA-256 hashes. |
+| `terraform`, `opentofu` | Both names select the Terraform manager for .tf and .tofu files, including provider checksums in .terraform.lock.hcl. Require your own plan check. Upkeep never runs apply. |
+| `compose` | Docker Compose image tags and digests. |
+| `helm` | Chart.yaml dependencies, existing Chart.lock and values.yaml image pins. |
+| `pnpm`, `yarn` | Select JavaScript workspaces by their lockfiles. Enable npm independently for package-lock.json. Use an operator-built image for a different package manager generation. |
+| `nix` | Flake inputs and flake.lock, with a temporary local store. |
+| `cue` | Same-major version pins in cue.mod/module.cue for GitHub modules with a major suffix and stable v-prefixed tags. |
+| `cuenv` | Select just the cuenv module, or pair with nix to synchronize a root flake.lock change into existing v4/v5 cuenv.lock runtime digests. Unrelated provider and tool locks stay untouched. |
+
+The cuenv adapter hashes tracked transitive NAR hashes without evaluating
+repository CUE tasks. Local path inputs without hashes, unsupported lock
+versions and mismatched base digests block generation. Use a CI check for
+the project's own CUE registry and lock validation. The new managers are
+opt-in for GitHub jobs. Existing Flux rollout eligibility remains unchanged.

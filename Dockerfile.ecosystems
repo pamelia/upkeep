@@ -1,0 +1,30 @@
+# Optional image for repositories with additional lockfile generators.
+ARG UPKEEP_IMAGE=upkeep:github
+FROM ghcr.io/astral-sh/uv@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS helm
+# Rebuild the chart client with the patched networking library and Go runtime.
+RUN set -eu; go mod download -json helm.sh/helm/v3@v3.22.2 | grep -F 'h1:xLBTac1nqYXxAhQMZvKjwXnHkNUI1VTYgPrntDPsbic='; \
+    cp -R "$(go env GOPATH)/pkg/mod/helm.sh/helm/v3@v3.22.2" /src; cd /src; \
+    go get golang.org/x/net@v0.64.0; \
+    CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags '-s -w -X helm.sh/helm/v3/internal/version.version=v3.22.2' -o /usr/bin/helm ./cmd/helm
+FROM nixos/nix@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS nix
+RUN mkdir -p /closure/nix/store && \
+    nix-store -qR "$(dirname "$(dirname "$(readlink -f "$(command -v nix)")")")" | xargs -I{} cp -a {} /closure/nix/store/ && \
+    readlink -f "$(command -v nix)" > /closure/nix/path
+FROM ${UPKEEP_IMAGE}
+USER root
+COPY --chmod=755 renovate/hashes.js /usr/local/bin/hashin
+COPY --from=uv /uv /usr/local/bin/uv
+COPY --from=helm /usr/bin/helm /usr/local/bin/helm
+COPY --from=nix /closure/ /
+RUN set -eu; apt-get update -o APT::Update::Error-Mode=any; \
+    apt-get install -y --no-install-recommends python3; rm -rf /var/lib/apt/lists/*; \
+    uv venv --python /usr/bin/python3 /opt/python; \
+    uv pip install --no-cache --python /opt/python/bin/python --only-binary=:all: poetry==2.5.3; \
+    npm install --prefix /opt/js --ignore-scripts --no-audit --no-fund --no-update-notifier pnpm@12.30.1 yarn@1.22.22; \
+    printf '#!/bin/sh\nexport XDG_CACHE_HOME=/tmp/nix-cache XDG_CONFIG_HOME=/tmp/nix-config XDG_STATE_HOME=/tmp/nix-state\nexec %s --store "local?root=/tmp/upkeep-nix" "$@"\n' "$(cat /nix/path)" > /usr/local/bin/nix; \
+    chmod +x /usr/local/bin/nix
+ENV PATH="/opt/js/node_modules/.bin:/opt/python/bin:${PATH}"
+USER 12021:12021
+RUN HOME=/tmp; export HOME; set -e; uv --version; poetry --version; node --check /usr/local/bin/hashin; \
+    helm version --short; nix --version; pnpm --version; yarn --version

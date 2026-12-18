@@ -65,7 +65,12 @@ function insert(path, marker, extra) {
   fs.writeFileSync(path, src.replace(marker, extra+'\n'+marker));
 }
 insert('process/extract-update.js', 'const { branches, branchList } = await branchifyUpgrades(config, packageFiles);',
-  `if (process.env.UPKEEP_CONTINUOUS === 'true') {
+  `if (process.env.UPKEEP_GITHUB_POLICY) {
+     const {GlobalConfig} = await import('../../../config/global.js');
+     (await import('/opt/upkeep/ecosystems.js')).default.plan(packageFiles,
+       GlobalConfig.get('localDir'), await scm.getBranchCommit(config.baseBranch));
+   }
+   if (process.env.UPKEEP_CONTINUOUS === 'true') {
      const {readLocalFile,ensureCacheDir} = await import('../../../util/fs/index.js');
      const {GlobalConfig} = await import('../../../config/global.js');
      await (await import('/opt/upkeep/decisions.js')).default.plan(config, packageFiles, readLocalFile,
