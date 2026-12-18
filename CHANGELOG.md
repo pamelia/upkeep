@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/pamelia/upkeep/compare/v1.9.0...v1.10.0) (2026-12-18)
+
+
+### Features
+
+* **automation:** split failing dependency batches and resolve compatible updates ([62800ff](https://github.com/pamelia/upkeep/commit/62800ffba58b97b0fb3fb4b77b053486925c0b61))
+
 ## [1.9.0](https://github.com/pamelia/upkeep/compare/v1.8.0...v1.9.0) (2026-12-18)
 
 
