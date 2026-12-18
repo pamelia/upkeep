@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/pamelia/upkeep/compare/v1.7.0...v1.8.0) (2026-12-18)
+
+
+### Features
+
+* **automation:** run GitHub dependency updates without Flux ([95072c3](https://github.com/pamelia/upkeep/commit/95072c39f13d6eabdb998c4f03f91190ec1bec82))
+
 ## [1.7.0](https://github.com/pamelia/upkeep/compare/v1.6.0...v1.7.0) (2026-12-17)
 
 
