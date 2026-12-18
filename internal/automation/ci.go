@@ -5,9 +5,63 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 )
+
+var (
+	composeFile      = regexp.MustCompile(`^(docker-)?compose([._-][a-zA-Z0-9._-]+)?\.ya?ml$`)
+	requirementsFile = regexp.MustCompile(`^[a-zA-Z0-9_-]*requirements([-._][a-zA-Z0-9_-]+)?\.(txt|pip)$`)
+)
+
+// Scope the hidden Terraform lock exception to this exact basename.
+// All other hidden paths retain the normal GitOps exclusions.
+func (t GitHubTarget) supports(name string) bool {
+	has := func(manager string) bool { return slices.Contains(t.Ecosystems, manager) }
+	base := path.Base(name)
+	if base == ".terraform.lock.hcl" {
+		return safePath(strings.TrimSuffix(name, base)+"lock") && (has("terraform") || has("opentofu"))
+	}
+	if !safePath(name) {
+		return false
+	}
+	switch base {
+	case "Cargo.toml", "Cargo.lock":
+		return has("cargo")
+	case "go.mod", "go.sum":
+		return has("gomod")
+	case "package.json":
+		return has("npm") || has("bun") || has("pnpm") || has("yarn")
+	case "package-lock.json":
+		return has("npm")
+	case "yarn.lock":
+		return has("yarn")
+	case "pnpm-lock.yaml", "pnpm-workspace.yaml":
+		return has("pnpm")
+	case "bun.lock":
+		return has("bun") && (!t.BunNix || name == "bun.lock")
+	case "bun.nix":
+		return t.BunNix && name == "bun.nix"
+	case "Dockerfile":
+		return has("dockerfile")
+	case "Chart.yaml", "Chart.yml", "Chart.lock", "values.yaml", "values.yml":
+		return has("helm")
+	case "pyproject.toml", "uv.lock", "poetry.lock":
+		return has("python")
+	case "flake.nix", "flake.lock":
+		return has("nix")
+	case "cuenv.lock":
+		return name == "cuenv.lock" && has("cuenv") && has("nix")
+	case "module.cue":
+		return path.Base(path.Dir(name)) == "cue.mod" && (has("cue") || has("cuenv"))
+	}
+	switch path.Ext(name) {
+	case ".tf", ".tofu":
+		return has("terraform") || has("opentofu")
+	}
+	return has("compose") && composeFile.MatchString(base) || has("python") && requirementsFile.MatchString(base)
+}
 
 // Only the proposal hook can attest to the update type of every member of
 // a batch. Titles, branch names and labels are editable and grant no authority.
@@ -26,40 +80,12 @@ func (t GitHubTarget) eligible(p pull, c signedCommit) bool {
 			(path.Ext(name) == ".yml" || path.Ext(name) == ".yaml") && slices.Contains(t.Ecosystems, "github-actions") {
 			continue
 		}
-		if !safePath(name) {
+		if !t.supports(name) {
 			return false
 		}
-		var manager string
-		switch path.Base(name) {
-		case "Cargo.toml", "Cargo.lock":
-			manager = "cargo"
-		case "go.mod", "go.sum":
-			manager = "gomod"
-		case "package.json":
-			if slices.Contains(t.Ecosystems, "bun") {
-				continue
-			}
-			manager = "npm"
-		case "package-lock.json":
-			manager = "npm"
-		case "bun.lock":
-			if t.BunNix && name != "bun.lock" {
-				return false
-			}
-			bunLock = true
-			manager = "bun"
-		case "bun.nix":
-			if !t.BunNix || name != "bun.nix" {
-				return false
-			}
-			bunNix = true
-			manager = "bun"
-		case "Dockerfile":
-			manager = "dockerfile"
-		default:
-			return false
-		}
-		if !slices.Contains(t.Ecosystems, manager) {
+		bunNix = bunNix || name == "bun.nix"
+		bunLock = bunLock || name == "bun.lock"
+		if name == "cuenv.lock" && !slices.ContainsFunc(c.Files, func(file changedFile) bool { return file.Filename == "flake.lock" }) {
 			return false
 		}
 	}

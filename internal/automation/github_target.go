@@ -62,7 +62,7 @@ func (t *GitHubTarget) Validate() error {
 		return errors.New("specify at least one ecosystem")
 	}
 	for i, m := range t.Ecosystems {
-		if !slices.Contains([]string{"cargo", "bun", "npm", "gomod", "dockerfile", "github-actions"}, m) || slices.Contains(t.Ecosystems[:i], m) {
+		if !slices.Contains([]string{"cargo", "bun", "npm", "gomod", "dockerfile", "github-actions", "python", "terraform", "opentofu", "compose", "helm", "pnpm", "yarn", "nix", "cue", "cuenv"}, m) || slices.Contains(t.Ecosystems[:i], m) {
 			return fmt.Errorf("unknown or duplicate ecosystem %q", m)
 		}
 	}

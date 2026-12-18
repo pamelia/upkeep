@@ -10,11 +10,13 @@ const target = process.env.UPKEEP_GITHUB_POLICY ? JSON.parse(fs.readFileSync('/r
 if (target && (target.Repository !== repo || target.Propose !== (process.env.UPKEEP_PROPOSE === 'true'))) {
   throw Error('worker target mismatch');
 }
+const options = target ? require('./ecosystems.js').options(target) : {};
 module.exports = {
-  ...(target ? {enabledManagers: target.Ecosystems, baseBranchPatterns: [target.Branch]} : {}),
   ...config,
   platform: 'github',
+  nix: {enabled:false},
   customManagers: [],
+  ...options,
   // Generated clusterctl bundles must move with inventory and bootstrap pins.
   ignorePaths: [...config.ignorePaths, '**/gotk-components.yaml', '**/release.yaml',
     '**/kubernetes/management/providers/**', '**/kubernetes/management/cert-manager/**'],
@@ -46,6 +48,7 @@ module.exports = {
   },
   packageRules: [
     ...config.packageRules,
+    ...(options.packageRules || []),
     // CI changes need separate authority. Inline deployment overrides,
     // generated controllers and owned application images need their owner.
     ...(target?.Ecosystems.includes('github-actions') ? [] : [{matchManagers: ['github-actions'], enabled: false}]),

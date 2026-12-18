@@ -350,3 +350,6 @@ docker run --rm --read-only --network none --tmpfs /tmp:rw,size=1g \
   echo "Maintenance ran between scan slots"'
 
 ./test/github.sh
+
+docker build -f Dockerfile.ecosystems -t upkeep:ecosystems .
+./test/ecosystems.sh

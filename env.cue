@@ -16,7 +16,7 @@ tasks: {
 		vet:  #Host & {command: "go", args: ["vet", "./..."]}
 		test: #Host & {command: "go", args: ["test", "-race", "./..."]}
 		lint: schema.#Task & {
-			let files = ["discover.sh", "check.sh", "test/cuenv.sh", "test/github.sh", "examples/github/run.sh", "scripts/build-runner.sh", "scripts/scan-runner.sh", "scripts/package-automation.sh", "scripts/cuenv", "scripts/check-discovery.sh"]
+			let files = ["discover.sh", "check.sh", "test/cuenv.sh", "test/github.sh", "test/ecosystems.sh", "examples/github/run.sh", "scripts/build-runner.sh", "scripts/scan-runner.sh", "scripts/package-automation.sh", "scripts/cuenv", "scripts/check-discovery.sh"]
 			command: "shellcheck"
 			args:    files
 			inputs:  files

@@ -72,10 +72,12 @@ func githubWorker(t automation.GitHubTarget) error {
 	if err := t.Validate(); err != nil {
 		return err
 	}
-	tools := map[string]string{"cargo": "cargo", "bun": "bun", "npm": "npm", "gomod": "go"}
+	tools := map[string][]string{
+		"cargo": {"cargo"}, "bun": {"bun"}, "npm": {"npm"}, "gomod": {"go"}, "python": {"python3", "hashin", "poetry", "uv"},
+		"helm": {"helm"}, "pnpm": {"pnpm"}, "yarn": {"yarn"}, "nix": {"nix"},
+	}
 	for _, manager := range t.Ecosystems {
-		required := tools[manager]
-		if required != "" {
+		for _, required := range tools[manager] {
 			if _, err := exec.LookPath(required); err != nil {
 				return err
 			}
