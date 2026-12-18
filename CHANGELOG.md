@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/pamelia/upkeep/compare/v1.8.0...v1.9.0) (2026-12-18)
+
+
+### Features
+
+* **automation:** support Python, Terraform, Compose, Helm, pnpm, Yarn, Nix and CUE ([cb69ee7](https://github.com/pamelia/upkeep/commit/cb69ee7457d591174e0e3d76e9f26c6f8d0c1853))
+
 ## [1.8.0](https://github.com/pamelia/upkeep/compare/v1.7.0...v1.8.0) (2026-12-18)
 
 
