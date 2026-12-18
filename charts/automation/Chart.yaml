@@ -1,5 +1,5 @@
 apiVersion: v2
 name: upkeep-automation
 description: Optional GitHub App proposals and serialized Flux rollout verification
-version: 1.11.0
+version: 1.12.0
 type: application

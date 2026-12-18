@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/pamelia/upkeep/compare/v1.11.0...v1.12.0) (2026-12-18)
+
+
+### Features
+
+* **verification:** verify deployments and releases before subsequent merges ([bc62ea1](https://github.com/pamelia/upkeep/commit/bc62ea1e634fc9386b983862f49545581c66b4ff))
+
 ## [1.11.0](https://github.com/pamelia/upkeep/compare/v1.10.0...v1.11.0) (2026-12-18)
 
 
