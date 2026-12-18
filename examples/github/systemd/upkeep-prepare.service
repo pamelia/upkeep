@@ -1,0 +1,22 @@
+[Unit]
+Description=Check Upkeep merge policy and prepare a repository token
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=upkeep
+Group=upkeep
+LoadCredential=app-id:/etc/upkeep/app/app-id
+LoadCredential=slug:/etc/upkeep/app/slug
+LoadCredential=private-key.pem:/etc/upkeep/app/private-key.pem
+RuntimeDirectory=upkeep
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStartPre=/usr/bin/rm -f /run/upkeep/token /run/upkeep/bot /run/upkeep/target.json
+ExecStart=/usr/local/bin/upkeep github prepare /etc/upkeep/targets.yaml
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+TimeoutStartSec=4min

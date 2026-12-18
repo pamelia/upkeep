@@ -1,0 +1,22 @@
+x-job: &job
+  image: ${UPKEEP_IMAGE:?set UPKEEP_IMAGE}
+  user: ${JOB_USER:?use run.sh}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,size=2g,mode=1777
+
+services:
+  prepare:
+    <<: *job
+    command: ["github", "prepare", "/settings/targets.yaml", "${TARGET:?set TARGET}"]
+    volumes:
+      - "${APP_DIR:?set APP_DIR}:/run/app:ro"
+      - "./targets.yaml:/settings/targets.yaml:ro"
+      - "${JOB_DIR:?use run.sh}:/run/upkeep"
+  worker:
+    <<: *job
+    command: ["github", "worker"]
+    volumes:
+      - "${JOB_DIR:?use run.sh}:/run/upkeep:ro"

@@ -6,7 +6,12 @@ const repo = process.env.UPKEEP_REPOSITORY;
 if (!/^[\w-]+\/[\w.-]+$/.test(repo || '')) throw new Error('one repository is required');
 const token = fs.readFileSync('/run/upkeep/token', 'utf8').trim();
 if (!token) throw new Error('missing installation token');
+const target = process.env.UPKEEP_GITHUB_POLICY ? JSON.parse(fs.readFileSync('/run/upkeep/target.json', 'utf8')) : null;
+if (target && (target.Repository !== repo || target.Propose !== (process.env.UPKEEP_PROPOSE === 'true'))) {
+  throw Error('worker target mismatch');
+}
 module.exports = {
+  ...(target ? {enabledManagers: target.Ecosystems, baseBranchPatterns: [target.Branch]} : {}),
   ...config,
   platform: 'github',
   customManagers: [],
@@ -43,7 +48,7 @@ module.exports = {
     ...config.packageRules,
     // CI changes need separate authority. Inline deployment overrides,
     // generated controllers and owned application images need their owner.
-    {matchManagers: ['github-actions'], enabled: false},
+    ...(target?.Ecosystems.includes('github-actions') ? [] : [{matchManagers: ['github-actions'], enabled: false}]),
     {matchPackageNames: ['/(^|[/._-])k3s($|[/._-])/i'], enabled: false},
     {matchPackageNames: ['ghcr.io/' + repo, 'ghcr.io/' + repo + '/**'], enabled: false},
     {matchManagers: ['flux'], matchDatasources: ['helm'], additionalBranchPrefix: '{{parentDir}}-'},

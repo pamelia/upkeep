@@ -1,0 +1,20 @@
+[Unit]
+Description=Run the Upkeep dependency worker
+Requires=upkeep-prepare.service
+After=upkeep-prepare.service
+
+[Service]
+Type=oneshot
+User=upkeep
+Group=upkeep
+RuntimeDirectory=upkeep
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/bin/upkeep github worker
+Environment=PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WorkingDirectory=/tmp
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+InaccessiblePaths=-/etc/upkeep/app
+TimeoutStartSec=21min

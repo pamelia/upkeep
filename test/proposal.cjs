@@ -14,6 +14,7 @@ git('init', '-q', '-b', 'main', 'source');
 process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
+const bun = process.env.FIXTURE === 'bun';
 const held = process.env.FIXTURE === 'go-held';
 const cuenv = process.env.FIXTURE.startsWith('cuenv-');
 const go = held || cuenv || process.env.FIXTURE === 'go';
@@ -44,7 +45,16 @@ if (go || all) {
   fs.writeFileSync('service.go', 'package service\n');
   git('add', 'go.mod', 'service.go');
 }
-if (!go) {
+if (bun) {
+  fs.writeFileSync('package.json', JSON.stringify(original));
+  fs.writeFileSync('bun.lock', JSON.stringify({
+    lockfileVersion:1, workspaces:{'':{name:original.name,dependencies:original.dependencies}},
+    packages:{'test-dep':['test-dep@1.0.0','',{},'sha512-AAAA']},
+  }));
+  fs.writeFileSync('bun.nix', '# initial');
+  fs.writeFileSync('.npmrc','registry=http://127.0.0.1:8899/npm/\n');
+  git('add','package.json','bun.lock','bun.nix','.npmrc');
+} else if (!go) {
   fs.writeFileSync('package.json', JSON.stringify(original));
   fs.writeFileSync('package-lock.json', JSON.stringify({
     name: original.name, version: original.version, lockfileVersion: 3, requires: true,
@@ -137,7 +147,7 @@ const server = http.createServer(async (req, res) => {
     return respond({
       name: 'test-dep', 'dist-tags': {latest},
       versions: Object.fromEntries(versions.map(version => [version, {
-        ...(version === bundled.version ? bundled : {name: 'test-dep', version}),
+        ...(!bun && version === bundled.version ? bundled : {name: 'test-dep', version}),
         dist: {tarball: `${registry}test-dep/-/test-dep-${version}.tgz`},
       }])),
       time: {'1.0.0': old, '1.0.1': old, [latest]: process.env.FIXTURE === 'blocked' ? old : new Date().toISOString()},
@@ -151,6 +161,8 @@ const server = http.createServer(async (req, res) => {
     if (path === '/git/trees') return respond({sha: tree}, 201);
     assert.deepEqual(body.parents, [sha]);
     assert.equal(body.tree, tree);
+    if (bun) assert.match(body.message.trim(), /^chore\(deps\): update dependencies\n\nDependency policy [a-f0-9]{64}$/);
+    if (process.env.FIXTURE === 'github') assert.equal(body.message.trim(), 'chore(deps): update dependencies\n\nDependency policy abcdef');
     return respond({sha: commit}, 201);
   }
   if (path.startsWith('/git/commits/')) return respond({sha: path.split('/').pop()});
@@ -192,14 +204,16 @@ server.listen(8899, '127.0.0.1', async () => {
       db.close();
     }
     fs.writeFileSync('/tmp/config.js', `
-      const config = require('/opt/upkeep/propose.js');
+      const config = require('/opt/upkeep/${bun ? 'fixture-base' : 'propose'}.js');
       config.customDatasources.goReleases.defaultRegistryUrlTemplate = 'http://127.0.0.1:8899/go/releases';
       module.exports = {...config, endpoint: 'http://127.0.0.1:8899/api/v3/',
         internalHostAccess: 'allow', npmrc: 'registry=${registry}',
         packageRules: [...config.packageRules, {matchDatasources:['npm'], registryUrls:['${registry}']}],
       };`);
     const preview = process.env.UPKEEP_PROPOSE !== 'true';
-    const {stdout} = await promisify(execFile)(preview ? 'upkeep' : 'renovate', preview ? ['preview'] : [], {timeout: 45000, env: {
+    const [command,args] = bun ? ['upkeep',['github','worker']] :
+      preview ? ['upkeep',['preview']] : ['renovate',[]];
+    const {stdout} = await promisify(execFile)(command, args, {timeout: 45000, env: {
       ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh || go),
       UPKEEP_BATCH_MODE: batch ? (all ? 'all' : 'per-manifest') : 'individual',
       ...(refresh ? {UPKEEP_QUEUE:'apply', UPKEEP_REFRESH_BRANCH:'mp/upkeep/test-dep-1.x',
@@ -288,6 +302,12 @@ server.listen(8899, '127.0.0.1', async () => {
     } else assert.match(pr.title, /^chore\(deps\): .*1\.0\.2/);
     const changed = JSON.parse(git('show', pr.head.split(':')[1] + ':package.json'));
     assert.equal(changed.dependencies['test-dep'], latest);
+    if (bun) {
+      const ref=pr.head.split(':')[1];
+      assert.match(git('show',ref+':bun.lock'), /test-dep@1\.0\.2/);
+      assert.match(git('show',ref+':bun.nix'), /test-dep/);
+      return;
+    }
     const lock = JSON.parse(git('show', pr.head.split(':')[1] + ':package-lock.json'));
     assert.equal(lock.packages[''].dependencies['test-dep'], latest);
     assert.equal(lock.packages['node_modules/test-dep'].version, latest);

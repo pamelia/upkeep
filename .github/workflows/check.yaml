@@ -11,7 +11,7 @@ permissions:
 jobs:
   upgrade-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,6 +55,12 @@ jobs:
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -t "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" .
+      - name: Build the GitHub worker with Cargo and Bun
+        run: |
+          docker build --build-arg "UPKEEP_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -f Dockerfile.github -t "ghcr.io/${GITHUB_REPOSITORY,,}-github:$GITHUB_SHA" .
       - name: Build and scan the optional runner before registry login
         id: scan
         run: |
@@ -64,6 +70,9 @@ jobs:
           id=$(docker create aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36)
           docker cp "$id:/usr/local/bin/trivy" "$RUNNER_TEMP/trivy"
           docker rm "$id"
+          "$RUNNER_TEMP/trivy" image --image-src docker --config "" --ignorefile "" --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --no-progress --exit-code 1 \
+            "ghcr.io/${GITHUB_REPOSITORY,,}-github:$GITHUB_SHA"
           if PATH="$RUNNER_TEMP:$PATH" ./scripts/scan-runner.sh "$runner"; then
             echo "clean=true" >> "$GITHUB_OUTPUT"
           else
@@ -96,6 +105,7 @@ jobs:
             echo "$digest" >> "$GITHUB_STEP_SUMMARY"
           }
           publish_image worker "ghcr.io/${GITHUB_REPOSITORY,,}"
+          publish_image extended "ghcr.io/${GITHUB_REPOSITORY,,}-github"
           if [[ "$RUNNER_CLEAN" == true ]]; then
             publish_image runner "ghcr.io/${GITHUB_REPOSITORY,,}-runner"
           fi

@@ -92,7 +92,10 @@ insert('update/branch/index.js', 'throw new Error(MANAGER_LOCKFILE_ERROR);',
      return {branchExists, result:'no-work'};
    }`);
 insert('update/branch/index.js', 'commitSha = await commitFilesToBranch(config);',
-  `if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config,
+  `if (process.env.UPKEEP_GITHUB_POLICY) {
+     (await import('/opt/upkeep/github.js')).default.prepare(config);
+   }
+   if (process.env.UPKEEP_CONTINUOUS === 'true' && !(await import('/opt/upkeep/decisions.js')).default.permit(config,
        cuenv => logger.debug({branchName:config.branchName,cuenv}, "Upkeep cuenv preflight"))) {
      logger.debug("Proposal held by Upkeep preflight");
      await scm.checkoutBranch(config.baseBranch);

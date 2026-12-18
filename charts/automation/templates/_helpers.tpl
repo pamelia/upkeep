@@ -23,3 +23,22 @@
   {{- required "no pinned cuenv runner available in this chart, supply cuenvRunnerImage or use a release with a scanned runner" $image -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Keep GitHub-only jobs out of the cluster coordinator and its RBAC. */}}
+{{- define "upkeep.github" -}}
+{{- $github := false -}}
+{{- $gitops := false -}}
+{{- range .Values.targets -}}
+  {{- $mode := "gitops" -}}
+  {{- if hasKey . "mode" }}{{ $mode = .mode }}{{ end -}}
+  {{- if eq $mode "gitops" -}}
+    {{- $gitops = true -}}
+  {{- else if has $mode (list "ci" "propose") -}}
+    {{- $github = true -}}
+  {{- else -}}
+    {{- fail "unknown target mode" -}}
+  {{- end -}}
+{{- end -}}
+{{- if and $github $gitops }}{{ fail "use separate releases for GitOps and GitHub-only targets" }}{{ end -}}
+{{- if $github }}true{{ end -}}
+{{- end -}}

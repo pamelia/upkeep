@@ -1,5 +1,9 @@
 # Optional GitHub App automation
 
+For `mode: propose` or `mode: ci`, follow the [GitHub-only guide](GITHUB.md).
+These targets fetch directly from GitHub and can run without Kubernetes.
+Use `mode: gitops` or omit the mode for the existing Flux installation below.
+
 Discovery works independently. The automation chart renders no resources by
 default. Install it separately in a restricted namespace after reviewing the
 App and the repository trust boundary. Keep the signing key out of the

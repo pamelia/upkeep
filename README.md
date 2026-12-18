@@ -1,7 +1,7 @@
 # Upkeep
 
 Upkeep runs scheduled dependency checks for GitHub repositories. It discovers
-Go modules, npm packages, Flux charts and container images, prepares dependency
+Go modules, npm, Bun, Cargo, workflows, Flux charts and container images, prepares dependency
 PRs with Renovate and uses your project’s CI to check compatibility.
 
 | Mode | Writes to GitHub | What you get |
@@ -9,7 +9,11 @@ PRs with Renovate and uses your project’s CI to check compatibility.
 | Inventory or lookup | None | Dependency files, version candidates and lookup warnings |
 | Preview | None | A rehearsal of edits and lockfile generation |
 | PR only | Bot branches and PRs | Real CI results, with optional Go dependency repairs |
-| Promotion | Merges if separately enabled | Serialized Flux verification with optional recovery |
+| CI | Merges if separately enabled | Signed PRs gated by GitHub checks without cluster access |
+| GitOps | Merges if separately enabled | Serialized Flux verification with optional recovery |
+
+For GitHub Actions, Docker Compose, standalone Linux or Helm without Flux,
+start with the [GitHub-only guide](GITHUB.md) and its [preview example](examples/github/targets.yaml).
 
 Start with a [local inventory](#offline-inventory) or use the
 [GitHub App guide](AUTOMATION.md) for private repositories and PRs. All

@@ -1,3 +1,24 @@
+{{- $github := include "upkeep.github" . }}
+{{- if and .Values.enabled $github }}
+{{- if or .Values.continuous .Values.proposalsOnly .Values.enableRecovery .Values.enableMerges .Values.independentQueues .Values.cuenvPreflight (ne .Values.queueMode "off") (ne .Values.repairMode "off") .Values.propose }}{{ fail "use per-target options only for GitHub jobs" }}{{ end }}
+{{- if not (regexMatch "^[^ ]+@sha256:[a-f0-9]{64}$" .Values.image) }}{{ fail "pin the automation image by digest" }}{{ end }}
+{{- $seen := dict }}
+{{- range .Values.targets }}
+{{- $key := required "provide a repository" .repository | lower }}
+{{- if hasKey $seen $key }}{{ fail "duplicate repository" }}{{ end }}
+{{- $_ := set $seen $key true }}
+{{- if or (not .branch) (not .ecosystems) }}{{ fail "provide branch and ecosystems" }}{{ end }}
+{{- if and (dig "merge" "enabled" false .) (or (ne .mode "ci") (not .propose)) }}{{ fail "merges require ci and propose: true" }}{{ end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-github
+  namespace: {{ .Release.Namespace }}
+data:
+  targets.yaml: |
+    {{ dict "targets" .Values.targets | toJson }}
+{{- end }}
 {{- if and .Values.enabled (not .Values.continuous) }}
 {{- range $index, $target := .Values.targets }}
 ---
@@ -7,7 +28,7 @@ metadata:
   name: {{ $.Release.Name }}-propose-{{ $index }}
   namespace: {{ $.Release.Namespace }}
 spec:
-  schedule: {{ $.Values.proposalSchedule | quote }}
+  schedule: {{ if $github }}{{ default "17 * * * *" $target.schedule | quote }}{{ else }}{{ $.Values.proposalSchedule | quote }}{{ end }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
@@ -34,12 +55,16 @@ spec:
           initContainers:
             - name: prepare
               image: {{ $.Values.image | quote }}
+              {{- if $github }}
+              args: ["github", "prepare", "/settings/targets.yaml", {{ $target.repository | quote }}]
+              {{- else }}
               args: ["prepare", {{ $target.repository | quote }}, "/run/upkeep/token"]
               env:
                 {{- if ne $.Values.repairMode "off" }}
                 - &repair {name: UPKEEP_REPAIR, value: {{ $.Values.repairMode | quote }}}
                 {{- end }}
                 - &propose {name: UPKEEP_PROPOSE, value: {{ $.Values.propose | quote }}}
+              {{- end }}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
                 limits: {cpu: 500m, memory: 128Mi}
@@ -48,11 +73,17 @@ spec:
                 allowPrivilegeEscalation: false
                 capabilities: {drop: ["ALL"]}
               volumeMounts:
+                {{- if $github }}
+                - {name: settings, mountPath: /settings, readOnly: true}
+                {{- end }}
                 - {name: key, mountPath: /run/app, readOnly: true}
                 - {name: auth, mountPath: /run/upkeep}
           containers:
             - name: propose
               image: {{ $.Values.image | quote }}
+              {{- if $github }}
+              args: ["github", "worker"]
+              {{- else }}
               {{- if ne $.Values.repairMode "off" }}
               command: ["/usr/local/bin/upkeep", "propose"]
               {{- else if $.Values.propose }}
@@ -70,6 +101,7 @@ spec:
                 - {name: RENOVATE_CONFIG_FILE, value: /opt/upkeep/propose.js}
                 - {name: HOME, value: /tmp}
                 - {name: GOPROXY, value: "https://proxy.golang.org"}
+              {{- end }}
               resources:
                 # Renovate and the package manager run concurrently when
                 # resolving a lockfile. Budget for both processes.
@@ -80,6 +112,10 @@ spec:
                 - {name: auth, mountPath: /run/upkeep, readOnly: true}
                 - {name: scratch, mountPath: /tmp}
           volumes:
+            {{- if $github }}
+            - name: settings
+              configMap: {name: {{ $.Release.Name }}-github}
+            {{- end }}
             - name: key
               secret: {secretName: {{ $.Values.appSecret | quote }}, defaultMode: 288}
             - name: auth

@@ -1,6 +1,8 @@
-{{- if and .Values.enabled .Values.continuous }}
+{{- if and .Values.enabled .Values.continuous (not (include "upkeep.github" .)) }}
 {{- if .Values.proposalsOnly }}{{ fail "continuous mode requires the coordinator" }}{{ end }}
 {{- if not (regexMatch "^([0-9]|[1-5][0-9]) [*] [*] [*] [*]$" .Values.proposalSchedule) }}{{ fail "continuous mode requires an hourly proposal minute" }}{{ end }}
+{{- $settings := list }}
+{{- range .Values.targets }}{{ $settings = append $settings (omit . "mode") }}{{ end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,7 +21,7 @@ spec:
     metadata:
       labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: coordinator, app.kubernetes.io/name: upkeep-automation, upkeep.io/mode: continuous}
       annotations:
-        checksum/settings: {{ .Values.targets | toJson | sha256sum | quote }}
+        checksum/settings: {{ $settings | toJson | sha256sum | quote }}
         upkeep.io/independent: {{ .Values.independentQueues | quote }}
         upkeep.io/merges: {{ .Values.enableMerges | quote }}
         upkeep.io/recovery: {{ .Values.enableRecovery | quote }}

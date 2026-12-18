@@ -110,10 +110,10 @@ func LoadApp(dir string) (App, error) {
 }
 
 func (a App) installation(ctx context.Context, repo string, write bool) (api, error) {
-	return a.tokenFor(ctx, repo, write, false)
+	return a.scoped(ctx, repo, write, false, false)
 }
 
-func (a App) tokenFor(ctx context.Context, repo string, write, proposer bool) (api, error) {
+func (a App) scoped(ctx context.Context, repo string, write, proposer, workflows bool) (api, error) {
 	if !repositoryName.MatchString(repo) {
 		return api{}, errors.New("invalid repository name")
 	}
@@ -137,6 +137,9 @@ func (a App) tokenFor(ctx context.Context, repo string, write, proposer bool) (a
 	if proposer {
 		permissions["issues"] = "read"
 	}
+	if write && workflows {
+		permissions["workflows"] = "write"
+	}
 	payload := map[string]any{"repositories": []string{name}, "permissions": permissions}
 	var auth struct{ Token string }
 	if err := a.request(ctx, "POST", fmt.Sprintf("/app/installations/%d/access_tokens", inst.ID), payload, &auth); err != nil {
@@ -151,7 +154,7 @@ func (a App) tokenFor(ctx context.Context, repo string, write, proposer bool) (a
 // Prepare writes a short-lived token only to a new file in the memory-backed
 // volume shared with the proposal job. The signing key stays in the init container.
 func (a App) Prepare(ctx context.Context, repo, path string, write bool) error {
-	client, err := a.tokenFor(ctx, repo, write, true)
+	client, err := a.scoped(ctx, repo, write, true, false)
 	if err != nil {
 		return err
 	}
