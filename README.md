@@ -6,6 +6,10 @@ Go, npm, Bun, Cargo, GitHub Actions, Flux charts and container images.
 [GitHub jobs](GITHUB.md) also support Python, Terraform and OpenTofu,
 Compose, Helm, pnpm, Yarn, Nix and CUE or cuenv modules.
 
+Opt in to [batch splitting](GITHUB.md#split-a-failing-batch),
+[security policies](GITHUB.md#security-policy) or
+[deployment and release checks](VERIFICATION.md) per repository.
+
 | Mode | Writes to GitHub | What you get |
 | --- | --- | --- |
 | Inventory or lookup | None | Dependency files, version candidates and lookup warnings |

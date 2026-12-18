@@ -35,6 +35,7 @@ type ciTransport struct {
 	target      GitHubTarget
 	tokenScopes []object
 	tipReads    int
+	baseChecks  int
 }
 
 func (f *ciTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -102,6 +103,13 @@ func (f *ciTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			state = "failure"
 		}
 		return respond(object{"sha": head, "state": state, "total_count": 1, "statuses": []object{{"state": state}}})
+	case "/commits/" + base + "/check-runs":
+		f.baseChecks++
+		conclusion := "success"
+		if f.scenario == "failed deployment" || f.scenario == "deployment changed" && f.baseChecks == 2 {
+			conclusion = "failure"
+		}
+		return respond(object{"total_count": 1, "check_runs": []object{{"head_sha": base, "app": object{"id": 15368}, "name": "verify", "status": "completed", "conclusion": conclusion}}})
 	case "/commits/" + head + "/check-runs":
 		if f.scenario == "duplicate" || f.scenario == "extra pending" || f.scenario == "truncated" {
 			run := object{"name": "upgrade-gate", "head_sha": head, "app": object{"id": 15368}, "status": "completed", "conclusion": "success"}
@@ -127,13 +135,15 @@ func (f *ciTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestGitHubJob(t *testing.T) {
-	for _, scenario := range []string{"green", "workflow", "preview", "propose", "unsigned", "unsigned policy", "stale", "fork", "failing", "missing", "wrong SHA", "untrusted", "rerun", "source", "base moved", "status failed", "duplicate", "extra pending", "truncated", "selected only"} {
+	for _, scenario := range []string{"green", "deployed", "failed deployment", "deployment changed", "workflow", "preview", "propose", "unsigned", "unsigned policy", "stale", "fork", "failing", "missing", "wrong SHA", "untrusted", "rerun", "source", "base moved", "status failed", "duplicate", "extra pending", "truncated", "selected only"} {
 		t.Run(scenario, func(t *testing.T) {
 			target := GitHubTarget{Repository: repo, Branch: "main", Mode: "ci", Propose: true, Ecosystems: []string{"cargo"}}
 			target.Merge.Enabled = true
 			f := &ciTransport{fixture: setup(t), scenario: scenario}
 			f.r.app.client.Transport = f
 			switch scenario {
+			case "deployed", "failed deployment", "deployment changed":
+				target.Merge.VerificationChecks = []string{"verify"}
 			case "preview":
 				target.Propose = false
 				target.Merge.Enabled = false
@@ -170,7 +180,7 @@ func TestGitHubJob(t *testing.T) {
 			if err := f.r.app.PrepareGitHub(context.Background(), target, dir); err != nil {
 				t.Fatal(err)
 			}
-			if (f.merges == 1) != (scenario == "green" || scenario == "workflow" || scenario == "selected only") {
+			if (f.merges == 1) != (scenario == "green" || scenario == "deployed" || scenario == "workflow" || scenario == "selected only") {
 				t.Fatalf("merges=%d", f.merges)
 			}
 			for _, scope := range f.tokenScopes {
