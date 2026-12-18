@@ -224,3 +224,31 @@ repository CUE tasks. Local path inputs without hashes, unsupported lock
 versions and mismatched base digests block generation. Use a CI check for
 the project's own CUE registry and lock validation. The new managers are
 opt-in for GitHub jobs. Existing Flux rollout eligibility remains unchanged.
+
+## Split a failing batch
+
+A CI target with proposals and merges enabled can opt in to automatic
+bisection. Add these fields to the target.
+
+```yaml
+batchMode: per-manifest
+splitFailedBatches: true
+compatibilityGroups:
+  - [api-client, api-runtime]
+```
+
+On each scan, Upkeep looks at the 100 most recently updated PRs, including
+closed parents. A completed failure of a named GitHub Actions check on a
+signed bot proposal triggers a split only for that base commit, policy and
+set of package versions. Subsequent failures bisect the children. Each gets
+fresh lockfiles and its own checks. The usual PR rate limits and one merge
+per scan still apply. A failing singleton or inseparable group stays in review.
+A new base, a successful rerun or a changed candidate set resets the split.
+
+Within each branch, the worker keeps React, ESLint, Kubernetes Go modules
+and explicit groups together. For npm package-lock files it checks installed
+peer ranges and moves a provider with a compatible direct consumer when
+both are available. Missing peer metadata and incompatible providers defer
+that update. For Python slim-bookworm Docker upgrades with exact hashed
+wheel requirements it tries up to three candidate minor versions. Other
+compatibility decisions rely on the repository's required CI checks.

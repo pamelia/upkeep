@@ -107,6 +107,12 @@ if (mode === 'per-manifest') {
   });
 }
 
+if (target?.SplitFailedBatches) {
+  module.exports.packageRules.push({
+    matchManagers:['dockerfile'], matchPackageNames:['python'],
+    matchCurrentValue:'/^3[.][0-9]+-slim-bookworm$/', separateMultipleMinor:true,
+  });
+}
 if (process.env.UPKEEP_CONTINUOUS === 'true') {
   // A deferred candidate must not cause Renovate to close an existing PR.
   module.exports.pruneStaleBranches = false;

@@ -67,7 +67,7 @@ func (t GitHubTarget) supports(name string) bool {
 // a batch. Titles, branch names and labels are editable and grant no authority.
 func (t GitHubTarget) eligible(p pull, c signedCommit) bool {
 	if !c.trusted(p) || p.Changed == 0 || p.Changed != len(c.Files) || p.Changed > 100 ||
-		strings.TrimSpace(c.Commit.Message) != "chore(deps): update dependencies\n\nDependency policy "+t.PolicyID() {
+		!t.matchesPolicy(c.Commit.Message) {
 		return false
 	}
 	bunLock, bunNix := false, false
@@ -92,17 +92,27 @@ func (t GitHubTarget) eligible(p pull, c signedCommit) bool {
 	return !bunNix || bunLock
 }
 
+type checkRuns struct {
+	Total int `json:"total_count"`
+	Runs  []struct {
+		Name, Status, Conclusion string
+		Head                     string `json:"head_sha"`
+		App                      struct{ ID int }
+	} `json:"check_runs"`
+}
+
+func (a api) checks(ctx context.Context, prefix string) (checkRuns, error) {
+	var data checkRuns
+	if err := a.request(ctx, "GET", prefix+"/check-runs?filter=latest&per_page=100", nil, &data); err != nil {
+		return data, err
+	}
+	return data, nil
+}
+
 func (a api) ciChecks(ctx context.Context, t GitHubTarget, sha string) (bool, error) {
 	prefix := "/repos/" + t.Repository + "/commits/" + sha
-	var data struct {
-		Total int `json:"total_count"`
-		Runs  []struct {
-			Name, Status, Conclusion string
-			Head                     string `json:"head_sha"`
-			App                      struct{ ID int }
-		} `json:"check_runs"`
-	}
-	if err := a.request(ctx, "GET", prefix+"/check-runs?filter=latest&per_page=100", nil, &data); err != nil {
+	data, err := a.checks(ctx, prefix)
+	if err != nil {
 		return false, err
 	}
 	if data.Total != len(data.Runs) || data.Total == 0 {

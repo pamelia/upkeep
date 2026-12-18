@@ -55,7 +55,8 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 # Hook after registry lookup and before publishing. Fail the build on any
 # upstream source drift. One-shot commands retain upstream behaviour.
 WORKDIR /usr/local/renovate/dist/workers/repository
-RUN echo '546f15bc907bbd0be79f2097d308027bd43f1c41c06b6ef2d1d9cadf111b82d0  process/extract-update.js' | sha256sum -c - && \
+RUN echo '50c316f3b79de98c2bf532a986116d0423ff864efeb2d52146443d55511811f4  updates/branchify.js' | sha256sum -c - && \
+    echo '546f15bc907bbd0be79f2097d308027bd43f1c41c06b6ef2d1d9cadf111b82d0  process/extract-update.js' | sha256sum -c - && \
     echo 'f99699fe032a48bdbbd9614952ba8d1e74cf168a631dc66778395a23c4a2d044  update/branch/index.js' | sha256sum -c -
 RUN node <<'JS'
 const fs = require('node:fs');
@@ -64,11 +65,16 @@ function insert(path, marker, extra) {
   if (src.split(marker).length !== 2) throw Error('unexpected upstream implementation');
   fs.writeFileSync(path, src.replace(marker, extra+'\n'+marker));
 }
+insert('updates/branchify.js', 'const groupBranches = new Set(updates.filter((u) => u.groupName).map((u) => u.branchName));',
+  `if (process.env.UPKEEP_GITHUB_POLICY) await (await import('/opt/upkeep/batches.js')).default.split(updates);`);
 insert('process/extract-update.js', 'const { branches, branchList } = await branchifyUpgrades(config, packageFiles);',
   `if (process.env.UPKEEP_GITHUB_POLICY) {
      const {GlobalConfig} = await import('../../../config/global.js');
-     (await import('/opt/upkeep/ecosystems.js')).default.plan(packageFiles,
-       GlobalConfig.get('localDir'), await scm.getBranchCommit(config.baseBranch));
+     const {readLocalFile} = await import('../../../util/fs/index.js');
+     const revision = await scm.getBranchCommit(config.baseBranch);
+     const target = (await import('/opt/upkeep/ecosystems.js')).default.plan(packageFiles,
+       GlobalConfig.get('localDir'), revision);
+     await (await import('/opt/upkeep/batches.js')).default.plan(config, packageFiles, target, revision, readLocalFile);
    }
    if (process.env.UPKEEP_CONTINUOUS === 'true') {
      const {readLocalFile,ensureCacheDir} = await import('../../../util/fs/index.js');

@@ -47,3 +47,10 @@ YAML
 helm template demo charts/automation -f "$tmp/gitops.yaml" --set-string "image=$image" > "$tmp/implicit"
 helm template demo charts/automation -f "$tmp/gitops.yaml" --set-string "image=$image,targets[0].mode=gitops" > "$tmp/explicit"
 cmp "$tmp/implicit" "$tmp/explicit"
+
+"${run[@]}" -v "$PWD/test/batches.cjs:/test.cjs:ro" --entrypoint node upkeep:check /test.cjs
+# The fixture seeds the private directory after it knows the generated base SHA.
+docker run --rm --network none --read-only --tmpfs /tmp:rw,size=1g --tmpfs /run/upkeep:rw,mode=1777 \
+  --cap-drop ALL --security-opt no-new-privileges -e HOME=/tmp -e UPKEEP_PROPOSE=true \
+  -e UPKEEP_GITHUB_POLICY=abcdef -e UPKEEP_REPOSITORY=example/service \
+  -v "$PWD/test/proposal.cjs:/test.cjs:ro" -e FIXTURE=split --entrypoint node upkeep:check /test.cjs

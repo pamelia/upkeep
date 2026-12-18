@@ -204,8 +204,12 @@ func (p pull) trusted(repo, branch, bot string) bool {
 	return p.owned(repo, branch, bot) && strings.HasPrefix(p.Head.Ref, "mp/upkeep/")
 }
 func (p pull) owned(repo, branch, bot string) bool {
+	return p.State == "open" && p.sameOrigin(repo, branch, bot)
+}
+
+func (p pull) sameOrigin(repo, branch, bot string) bool {
 	return p.User.Login == bot && p.Head.Repo.FullName == repo && p.Base.Repo.FullName == repo &&
-		p.Base.Ref == branch && p.State == "open" && !p.Draft &&
+		p.Base.Ref == branch && !p.Draft &&
 		commitID.MatchString(p.Head.SHA) && commitID.MatchString(p.Base.SHA)
 }
 

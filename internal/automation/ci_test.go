@@ -58,8 +58,17 @@ func (f *ciTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if f.scenario == "base moved" && f.tipReads > 1 {
 			return respond(object{"object": object{"sha": merged}})
 		}
+	case "/pulls":
+		if req.URL.Query().Get("state") == "all" && f.target.SplitFailedBatches {
+			p := f.pr(1)
+			p.State = "closed"
+			return respond([]pull{p})
+		}
 	case "/commits/" + head:
 		msg := "chore(deps): update dependencies\n\nDependency policy " + f.target.PolicyID()
+		if f.target.SplitFailedBatches {
+			msg += "\nBatch " + strings.Repeat("a", 64)
+		}
 		filename := "Cargo.lock"
 		if f.scenario == "source" {
 			filename = "src/main.rs"
@@ -163,6 +172,50 @@ func TestGitHubJob(t *testing.T) {
 			}
 			if err := f.r.app.PrepareGitHub(context.Background(), target, dir); err == nil {
 				t.Fatal("reused token directory")
+			}
+		})
+	}
+}
+
+func TestFailedBatchHistory(t *testing.T) {
+	target := GitHubTarget{Repository: repo, Branch: "main", Mode: "ci", Propose: true, Ecosystems: []string{"cargo"}, SplitFailedBatches: true}
+	target.Merge.Enabled = true
+	if target.Validate() == nil {
+		t.Fatal("individual split accepted")
+	}
+	target.BatchMode = "all"
+	if err := target.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"failure", "pending", "rerun", "other app", "unsigned", "stale", "wrong SHA", "truncated", "duplicate", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := &ciTransport{fixture: setup(t), scenario: scenario, target: target}
+			f.r.app.client.Transport = f
+			f.conclusion = "failure"
+			switch scenario {
+			case "pending":
+				f.conclusion = "cancelled"
+			case "rerun":
+				f.conclusion = "success"
+			case "other app":
+				f.appID = 1
+			case "unsigned":
+				f.unsigned = true
+			case "stale":
+				f.tip = merged
+			case "wrong SHA":
+				f.checkSHA = merged
+			case "missing":
+				f.missingGate = true
+			}
+			ctx := context.Background()
+			auth, err := f.r.app.installation(ctx, repo, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			batches, err := auth.failedBatches(ctx, target, "demo[bot]")
+			if err != nil || (batches[strings.Repeat("a", 64)] == base) != (scenario == "failure") {
+				t.Fatalf("evidence %v %v", batches, err)
 			}
 		})
 	}
