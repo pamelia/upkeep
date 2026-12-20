@@ -29,13 +29,17 @@ func (r *runner) split() error {
 	if r.EnableRecovery {
 		return errors.New("independent queues require recovery disabled")
 	}
-	seen := map[string]bool{}
+	promotable := map[string]bool{}
 	owners := map[string]string{}
 	for _, t := range r.Targets {
+		// Keep the journal slot, but refuse to strand an active or frozen rollout.
+		promotable[t.Repository] = !t.ProposalsOnly
+		if t.ProposalsOnly {
+			continue
+		}
 		if !t.mapped() {
 			return errors.New("independent queues require mapped deliveries")
 		}
-		seen[t.Repository] = true
 		keys := []string{"source/" + t.Namespace + "/" + t.Source}
 		for _, j := range t.CronJobs {
 			keys = append(keys, "cronjob/"+j.Namespace+"/"+j.Name)
@@ -62,7 +66,7 @@ func (r *runner) split() error {
 		}
 		queues := make(map[string]queueState)
 		if x := r.Active; x != nil {
-			if !seen[x.Target.Repository] {
+			if !promotable[x.Target.Repository] {
 				return errors.New("missing active target")
 			}
 			for _, t := range r.Targets {
@@ -72,7 +76,7 @@ func (r *runner) split() error {
 			}
 			queues[x.Target.Repository] = queueState{Active: x}
 		}
-		for repo := range seen {
+		for repo := range promotable {
 			if _, ok := queues[repo]; !ok {
 				queues[repo] = queueState{}
 			}
@@ -86,7 +90,7 @@ func (r *runner) split() error {
 		return errors.New("invalid queue journal")
 	}
 	for repo, q := range r.Repositories {
-		if q.Active != nil && q.Active.Target.Repository != repo || !seen[repo] && (q.Active != nil || q.Frozen != "") {
+		if q.Active != nil && q.Active.Target.Repository != repo || !promotable[repo] && (q.Active != nil || q.Frozen != "") {
 			return errors.New("missing or mismatched active repository")
 		}
 	}
@@ -99,8 +103,16 @@ func (r *runner) reconcileQueues(ctx context.Context) error {
 	}
 	targets := r.Targets
 	defer func() { r.Targets = targets }()
+	// Proposal workers still need every target in scheduler order. Only
+	// repositories eligible for promotion share the reconciliation budget.
+	var promotions []Target
+	for _, t := range targets {
+		if !t.ProposalsOnly {
+			promotions = append(promotions, t)
+		}
+	}
 	var result error
-	for i, t := range targets {
+	for i, t := range promotions {
 		if ctx.Err() != nil {
 			return errors.Join(result, ctx.Err())
 		}
@@ -118,7 +130,7 @@ func (r *runner) reconcileQueues(ctx context.Context) error {
 		budget := ctx
 		if deadline, ok := ctx.Deadline(); ok {
 			var cancel context.CancelFunc
-			budget, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(targets)-i))
+			budget, cancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(promotions)-i))
 			defer cancel()
 		}
 		err := r.tick(budget)

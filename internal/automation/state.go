@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -131,13 +132,17 @@ func (a App) Reconcile(ctx context.Context, path, dir string) error {
 	}
 	seen := map[string]bool{}
 	for _, t := range r.Targets {
-		if !repositoryName.MatchString(t.Repository) || !objectName.MatchString(t.Branch) || !objectName.MatchString(t.Namespace) || !objectName.MatchString(t.Source) || seen[t.Repository] {
+		key := strings.ToLower(t.Repository)
+		if !repositoryName.MatchString(t.Repository) || !objectName.MatchString(t.Branch) || !objectName.MatchString(t.Namespace) || !objectName.MatchString(t.Source) || seen[key] {
 			return fmt.Errorf("invalid or duplicate target %q", t.Repository)
+		}
+		if t.ProposalsOnly && !r.IndependentQueues {
+			return errors.New("proposal-only targets require independent queues")
 		}
 		if err := t.validateDelivery(r.EnableRecovery); err != nil {
 			return err
 		}
-		seen[t.Repository] = true
+		seen[key] = true
 	}
 	if r.verifier, err = newVerifier(); err != nil {
 		return err
