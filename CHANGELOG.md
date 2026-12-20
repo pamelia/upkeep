@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/pamelia/upkeep/compare/v1.12.0...v1.13.0) (2026-12-20)
+
+
+### Features
+
+* **automation:** support proposal-only targets in independent queues ([#44](https://github.com/pamelia/upkeep/issues/44)) ([b8ebbdc](https://github.com/pamelia/upkeep/commit/b8ebbdc1a4e518be745c40ff735232a638c5d1aa))
+
 ## [1.12.0](https://github.com/pamelia/upkeep/compare/v1.11.0...v1.12.0) (2026-12-18)
 
 
