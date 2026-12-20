@@ -30,6 +30,9 @@ var tagSuffix = regexp.MustCompile(`^[0-9]+-[0-9a-f]{7}$`)
 var sha256Hex = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (t Target) validateDelivery(recovery bool) error {
+	if t.ProposalsOnly && (t.mapped() || t.CIDriven || len(t.Probes) != 0 || t.OnlyPR != 0 || t.ObserveOnly || recovery) {
+		return errors.New("proposal-only targets cannot configure promotion")
+	}
 	if t.OnlyPR < 0 || recovery && (t.OnlyPR != 0 || t.ObserveOnly) {
 		return errors.New("invalid PR restriction")
 	}

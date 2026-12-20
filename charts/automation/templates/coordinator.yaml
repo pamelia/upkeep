@@ -23,9 +23,16 @@
 {{- /* Proposal preferences are not part of an in-flight deployment's identity. */}}
 {{- $targets = append $targets (omit . "mode" "batchMode" "cuenvRunnerImage" "cuenvPreflight") }}
 {{- if and (eq $.Values.queueMode "apply") (or .observeOnly .onlyPR) }}{{ fail "queue writes require unrestricted targets" }}{{ end }}
+{{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos (lower .repository)) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
+{{- $_ := set $repos (lower .repository) true }}
 {{- $mapped := or .deliveries .cronJobs }}
+{{- if and (hasKey . "proposalsOnly") (not (kindIs "bool" .proposalsOnly)) }}{{ fail "target proposalsOnly must be a boolean" }}{{ end }}
+{{- if .proposalsOnly }}
+  {{- if not $.Values.independentQueues }}{{ fail "proposal-only targets require independent queues" }}{{ end }}
+  {{- if or $mapped .probes .ciDriven .observeOnly .onlyPR }}{{ fail "proposal-only targets cannot configure promotion" }}{{ end }}
+  {{- continue }}
+{{- end }}
 {{- if and $.Values.independentQueues (not $mapped) }}{{ fail "independent queues require mapped deliveries" }}{{ end }}
-{{- if or (not .branch) (not .repository) (not .namespace) (not .source) (hasKey $repos .repository) }}{{ fail "provide unique repositories and complete Flux identities" }}{{ end }}
 {{- if and $.Values.enableMerges (not .probes) (not $mapped) }}{{ fail "merges require a trusted health probe per target" }}{{ end }}
 {{- if and $mapped (or .probes (not .ciDriven) $.Values.enableRecovery) }}{{ fail "deliveries require CI-driven mode without probes or recovery" }}{{ end }}
 {{- if not $mapped }}{{- $legacy = true }}{{- end }}
@@ -43,7 +50,6 @@
 {{- if .apiService }}{{- $apis = append $apis .apiService }}{{- end }}
 {{- if .automation }}{{- $_ := set $sources $ns (append (get $sources $ns) .automation) }}{{- end }}
 {{- end }}
-{{- $_ := set $repos .repository true }}
 {{- end }}
 {{- if and .Values.proposalsOnly (or .Values.enableMerges .Values.enableRecovery) }}{{ fail "proposal-only mode forbids merges and recovery" }}{{ end }}
 {{- if not (has .Values.repairMode (list "off" "preview" "propose")) }}{{ fail "invalid repair mode" }}{{ end }}

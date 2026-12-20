@@ -176,6 +176,32 @@ grep -q 'name: UPKEEP_CRONJOB_MANIFESTS, value: .*k8s/lifecycle.yaml' "$tmp/queu
 grep -q '"independentQueues":true' "$tmp/queues.yaml"
 grep -q 'name: UPKEEP_QUEUE, value: "apply"' "$tmp/queues.yaml"
 kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/queues.yaml"
+# Keep the platform worker and scheduler slot without granting it observer access.
+cat >> "$tmp/delivery.yaml" <<'VALUES'
+  - {repository: example/platform, branch: main, namespace: platform, source: infra, proposalsOnly: true}
+VALUES
+mixed_queue() {
+  helm template demo charts/automation -f "$tmp/delivery.yaml" --set-string "image=$image" \
+    --set continuous=true,queueMode=apply,independentQueues=true "$@"
+}
+mixed_queue > "$tmp/mixed.yaml"
+grep -q '"proposalsOnly":true' "$tmp/mixed.yaml"
+grep -q 'name: UPKEEP_REPOSITORY, value: "example/platform"' "$tmp/mixed.yaml"
+grep -Fq 'resourceNames: ["web"]' "$tmp/mixed.yaml"
+test "$(grep -Fc 'args: ["worker"]' "$tmp/mixed.yaml")" -eq 2
+if grep -Eq '^kind: ClusterRole|namespace: "platform"' "$tmp/mixed.yaml"; then
+  echo 'proposal-only target granted observer access' >&2
+  exit 1
+fi
+kubeconform -strict -summary -kubernetes-version 1.36.0 "$tmp/mixed.yaml"
+for flags in 'independentQueues=false' 'targets[0].proposalsOnly=true' 'targets[1].proposalsOnly=false' \
+    'targets[1].proposalsOnly=typo' 'targets[1].ciDriven=true' 'targets[1].probes[0].url=https://example.org' \
+    'targets[1].repository=Example/App'; do
+  if mixed_queue --set "$flags" >/dev/null 2>&1; then
+    echo "accepted invalid proposal-only configuration $flags" >&2
+    exit 1
+  fi
+done
 helm template demo charts/automation -n updates -f "$tmp/config.yaml" --set-string "image=$image" \
   --set continuous=true > "$tmp/run.yaml"
 test "$(grep -c '^kind: Deployment$' "$tmp/run.yaml")" -eq 1

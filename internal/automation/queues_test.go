@@ -2,6 +2,8 @@ package automation
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -130,6 +132,95 @@ func TestMappedTargetSkipsUnrelatedManifestBeforeFetch(t *testing.T) {
 		_, ok, err := (api{}).diff(context.Background(), target, pull{Changed: 1}, []changedFile{{"kubernetes/management/providers/core-v1.15.0.yaml", "modified"}})
 		if ok || err != nil {
 			t.Fatalf("want manual review, got eligible=%v err=%v", ok, err)
+		}
+	}
+}
+
+func TestProposalOnlyTarget(t *testing.T) {
+	f := setup(t)
+	r := &f.r
+	r.EnableRecovery = false
+	r.IndependentQueues = true
+	platform := Target{Repository: "example/platform", Branch: "main", Namespace: "gitops", Source: "platform", ProposalsOnly: true}
+	app := r.Targets[0]
+	app.Probes = nil
+	app.CIDriven = true
+	app.CronJobs = []CronJobTarget{lifecycle}
+	r.Targets = []Target{platform, app}
+	// The fixture rejects requests for any repository other than the app.
+	// An unrelated manifest must stay in review in the mapped queue.
+	if err := r.reconcileQueues(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Targets) != 2 || r.Targets[0].Repository != platform.Repository || f.writes != 0 {
+		t.Fatal("changed the scheduler list or promoted an unmapped change")
+	}
+	r.Repositories[repo] = queueState{Active: &promotion{Target: app}}
+	if err := r.reconcileQueues(context.Background()); err == nil || r.Repositories[repo].Frozen != "observation deadline exceeded" {
+		t.Fatalf("mapped queue did not run: %v", err)
+	}
+}
+
+func TestProposalOnlyJournal(t *testing.T) {
+	platform := Target{Repository: repo, ProposalsOnly: true}
+	r := runner{dir: t.TempDir(), config: config{IndependentQueues: true, Targets: []Target{platform}}, journal: journal{Version: 1}}
+	active := &promotion{Target: Target{Repository: repo}}
+	r.Active = active
+	if r.split() == nil || r.Active != active {
+		t.Fatal("abandoned shared rollout")
+	}
+	r.Active = nil
+	if err := r.reconcileQueues(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.journal = journal{}
+	if err := r.load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileQueues(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []queueState{{Active: active}, {Frozen: "halt"}} {
+		r.Repositories[repo] = q
+		if r.split() == nil || r.Repositories[repo] != q {
+			t.Fatal("abandoned active or frozen queue")
+		}
+	}
+	r.Repositories[repo] = queueState{}
+	r.Targets[0].ProposalsOnly = false
+	if r.split() == nil {
+		t.Fatal("silently accepted missing delivery")
+	}
+}
+
+func TestProposalOnlyRestrictions(t *testing.T) {
+	if err := (Target{ProposalsOnly: true}).validateDelivery(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []Target{
+		{CIDriven: true}, {CronJobs: []CronJobTarget{lifecycle}}, {Deliveries: []Delivery{{}}},
+		{Probes: []Probe{{}}}, {OnlyPR: 1}, {ObserveOnly: true},
+	} {
+		target.ProposalsOnly = true
+		if target.validateDelivery(false) == nil {
+			t.Fatalf("accepted conflicting promotion settings: %+v", target)
+		}
+	}
+}
+
+func TestProposalOnlyConfig(t *testing.T) {
+	const platform = `{"repository":"example/platform","branch":"main","namespace":"gitops","source":"platform","proposalsOnly":true}`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	for data, want := range map[string]string{
+		`{"targets":[` + platform + `]}`: "require independent queues",
+		`{"independentQueues":true,"targets":[` + platform + `,{"repository":"Example/Platform","branch":"main","namespace":"gitops","source":"other"}]}`: "duplicate target",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := (App{}).Reconcile(context.Background(), path, dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q, got %v", want, err)
 		}
 	}
 }

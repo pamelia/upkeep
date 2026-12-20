@@ -311,6 +311,18 @@ one lock and one journal. One repository can proceed while another observes
 a rollout or remains frozen. Each still needs 30 minutes of healthy samples.
 Shared Flux sources, published images, Deployments, CronJobs or API services block migration.
 
+Set `proposalsOnly: true` **on a target** to keep its scheduled scans, PRs,
+repairs and branch maintenance without automatic merges or rollout checks.
+Keep the top-level `proposalsOnly` off. This option requires independent
+queues. The target still identifies its repository, branch, namespace and
+source. Omit `ciDriven`, deliveries, CronJobs, probes, `onlyPR` and
+`observeOnly`. The chart grants no observation permissions for this target.
+Other targets still require explicit delivery or CronJob mappings.
+
+Finish any active promotion and resolve any freeze before switching a
+repository to proposals only. The coordinator refuses to abandon either
+state and keeps the existing journal intact.
+
 Back up the locked journal and resolve any shared freeze before enabling
 this option. The first tick atomically moves a pending promotion to its
 unchanged target in the version 2 journal. Inspect `Repositories` by repository
