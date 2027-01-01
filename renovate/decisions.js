@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const preflight = require('./preflight.js');
 const cuenv = require('./cuenv.js');
+const {normalize} = require('./hashes.js');
 const {join, dirname, basename} = require('node:path');
 const {createHash} = require('node:crypto');
 const {DatabaseSync} = require('node:sqlite');
@@ -154,6 +155,42 @@ function pins(text) {
     if (m) return {name:m[1],version:m[2],hashes:m[3].match(/[a-f0-9]{64}/g)};
   });
 }
+// Pair only unambiguous exact inputs with the final hashed artifact. Never
+// infer direct dependencies from the lock or replace an independent input edit.
+function hashedVersions(text) {
+  const result=new Map();
+  for (const pin of pins(text)) {
+    if (!pin || result.has(normalize(pin.name))) return;
+    result.set(normalize(pin.name),pin.version);
+  }
+  return result;
+}
+function syncPythonInputs(config,source) {
+  for (const lock of config.updatedArtifacts) {
+    if (lock.type!=='addition' || basename(lock.path)!=='requirements.txt' ||
+        !config.upgrades.some(u=>u.manager==='pip_requirements' && u.packageFile===lock.path)) continue;
+    const path=join(dirname(lock.path),'requirements.in');
+    if (config.updatedPackageFiles.some(f=>f.path===path) || config.updatedArtifacts.some(f=>f.path===path)) continue;
+    const input=source.tree.find(f=>f.path===path);
+    if (!input) continue;
+    const original=source.tree.find(f=>f.path===lock.path);
+    const [base,raw]=source.read([original,input]);
+    const before=hashedVersions(base.toString()), after=hashedVersions(lock.contents);
+    if (!before || !after) continue;
+    const text=raw.toString();
+    if (!raw.equals(Buffer.from(text)) || /\\\r?\n/.test(text)) continue;
+    const seen=new Set();
+    const contents=text.replace(/^([ \t]*([\w.-]+)[ \t]*==[ \t]*)([\w.]+)(?=[ \t]*(?:#.*)?\r?$)/gm,
+      (line,prefix,name,version)=>{
+        const key=normalize(name);
+        if (seen.has(key)) throw Error('duplicate Python input');
+        seen.add(key);
+        if (before.get(key)!==version || !after.has(key)) return line;
+        return prefix+after.get(key);
+      });
+    if (contents!==text) config.updatedArtifacts.push({type:'addition',path,contents});
+  }
+}
 async function pythonPlan(file,read) {
   const path=file.packageFile;
   const deps=file.deps.filter(d=>d.depName==='python'&&/^3\.\d+-slim-bookworm$/.test(d.currentValue));
@@ -222,8 +259,12 @@ function validate(manifest,lock) {
   finally {fs.rmSync(dir,{recursive:true,force:true});}
 }
 function permit(config, reportCuenv) {
-  const changes=config.updatedPackageFiles.concat(config.updatedArtifacts);
   let ok=!config.artifactErrors?.length;
+  if (ok) {
+    try { syncPythonInputs(config,source); }
+    catch { return false; }
+  }
+  const changes=config.updatedPackageFiles.concat(config.updatedArtifacts);
   for (const [path,base] of manifests) {
     const lockPath=join(dirname(path),'package-lock.json');
     const pkg=changes.find(f=>f.path===path),lock=changes.find(f=>f.path===lockPath);
@@ -259,4 +300,4 @@ function permit(config, reportCuenv) {
   }
   return result === 'ready';
 }
-module.exports={metadata,open,plan,permit,peers,pins,wheel,validate,remember,recent,npmPlan,pythonPlan};
+module.exports={metadata,open,plan,permit,peers,pins,syncPythonInputs,wheel,validate,remember,recent,npmPlan,pythonPlan};
