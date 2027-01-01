@@ -18,6 +18,20 @@ async function test(){
   assert.ok(d.wheel('lib-1.0-cp38-abi3-manylinux2014_x86_64.whl',15));
   assert.ok(d.wheel('lib-1.0-py3-none-any.whl',15));
   const digest='a'.repeat(64);
+  const path='app/requirements.txt', input='app/requirements.in';
+  const base='some-pkg==1.0 --hash=sha256:'+digest+'\nother==1.0 --hash=sha256:'+digest;
+  const artifact={type:'addition',path,contents:base.replaceAll('1.0','1.1').replaceAll(digest,'b'.repeat(64))};
+  function sync(text,files=[]) {
+    const source={tree:[{path},{path:input}],read:()=>[Buffer.from(base),Buffer.from(text)]};
+    const branch={upgrades:[{manager:'pip_requirements',packageFile:path}],updatedPackageFiles:files,updatedArtifacts:[artifact]};
+    d.syncPythonInputs(branch,source);
+    return branch.updatedArtifacts.slice(1);
+  }
+  assert.deepEqual(sync('Some_Pkg==1.0 # direct\r\n'),[
+    {type:'addition',path:input,contents:'Some_Pkg==1.1 # direct\r\n'}]);
+  assert.deepEqual(sync('some-pkg==1.0',[{path:input}]),[]);
+  assert.deepEqual(sync('some-pkg==0.9\nother>=1.0\nother==1.0; python_version < "3.13"'),[]);
+  assert.throws(()=>sync('some-pkg==1.0\nSome_Pkg==1.0'),/duplicate Python input/);
   global.fetch=async()=>({ok:true,json:async()=>({urls:[{filename:'lib-1.0-cp314-cp314-manylinux_2_28_x86_64.whl',digests:{sha256:digest}}]})});
   const read=path=>path==='Dockerfile'?'RUN pip install --require-hashes --only-binary=:all: -r requirements.txt':'lib==1.0 --hash=sha256:'+digest;
   for(let i=0;i<2;i++) {

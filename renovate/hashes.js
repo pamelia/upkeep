@@ -3,9 +3,9 @@
 // Refresh only that exact declaration. Never download or execute the package.
 const fs = require('node:fs');
 const {resolve,relative} = require('node:path');
+const normalize = name => name.toLowerCase().replace(/[-_.]+/g,'-');
 function refresh(text, pin, release) {
   const match = /^([a-z0-9][a-z0-9_.-]*)==([0-9][a-z0-9_.+!-]*)$/i.exec(pin);
-  const normalize = name => name.toLowerCase().replace(/[-_.]+/g,'-');
   if (!match || normalize(release.info.name)!==normalize(match[1]) || release.info.version!==match[2])
     throw Error('PyPI release mismatch');
   const hashes = [...new Set(release.urls.filter(u=>!u.yanked).map(u=>u.digests.sha256))].sort();
@@ -30,4 +30,4 @@ async function main([pin,flag,path,...rest]) {
   fs.writeFileSync(file,refresh(fs.readFileSync(file,'utf8'),pin,await res.json()));
 }
 if (require.main===module) main(process.argv.slice(2)).catch(()=>{console.error('Could not verify PyPI hashes');process.exitCode=1;});
-module.exports={refresh};
+module.exports={refresh,normalize};

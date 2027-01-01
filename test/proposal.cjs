@@ -14,6 +14,7 @@ git('init', '-q', '-b', 'main', 'source');
 process.chdir('/tmp/source');
 git('config', '--global', 'user.name', 'Fixture');
 git('config', '--global', 'user.email', 'fixture@example.org');
+const python = process.env.FIXTURE === 'python';
 const bun = process.env.FIXTURE === 'bun';
 const held = process.env.FIXTURE === 'go-held';
 const cuenv = process.env.FIXTURE.startsWith('cuenv-');
@@ -56,6 +57,11 @@ if (bun) {
   fs.writeFileSync('bun.nix', '# initial');
   fs.writeFileSync('.npmrc','registry=http://127.0.0.1:8899/npm/\n');
   git('add','package.json','bun.lock','bun.nix','.npmrc');
+} else if (python) {
+  fs.mkdirSync('quant');
+  fs.writeFileSync('quant/requirements.in','AnyIO == 4.16.0  # keep\r\n');
+  fs.writeFileSync('quant/requirements.txt','anyio==4.16.0 \\\n    --hash=sha256:'+'a'.repeat(64)+'\n');
+  git('add','quant');
 } else if (!go) {
   fs.writeFileSync('package.json', JSON.stringify(original));
   fs.writeFileSync('package-lock.json', JSON.stringify({
@@ -141,6 +147,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (path.endsWith('/graphql')) return respond({data: {viewer, repository}});
   if (path === '/meta' || path === '/') return respond({installed_version: '3.19.0'});
+  if (path === '/pypi/anyio/json') {
+    return respond({info:{name:'anyio'}, releases:{'4.16.0':[{upload_time:old}],'4.17.0':[{upload_time:old}]}});
+  }
   if (path === '/go/releases') {
     return respond([{version: 'go1.27.5', stable: true}, {version: 'go1.27.4', stable: true}]);
   }
@@ -234,13 +243,15 @@ server.listen(8899, '127.0.0.1', async () => {
       config.customDatasources.goReleases.defaultRegistryUrlTemplate = 'http://127.0.0.1:8899/go/releases';
       module.exports = {...config, endpoint: 'http://127.0.0.1:8899/api/v3/',
         internalHostAccess: 'allow', npmrc: 'registry=${registry}',
-        packageRules: [...config.packageRules, {matchDatasources:['npm'], registryUrls:['${registry}']}],
+        ...(${python} && {customEnvVariables:{NODE_OPTIONS:'--require=/hashin.cjs'}}),
+        packageRules: [...config.packageRules, {matchDatasources:['npm'], registryUrls:['${registry}']},
+          {matchDatasources:['pypi'],registryUrls:['http://127.0.0.1:8899/pypi/']}],
       };`);
     const preview = process.env.UPKEEP_PROPOSE !== 'true';
     const [command,args] = bun ? ['upkeep',['github','worker']] :
       preview ? ['upkeep',['preview']] : ['renovate',[]];
     const {stdout} = await promisify(execFile)(command, args, {timeout: 45000, env: {
-      ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh || go),
+      ...process.env, UPKEEP_CONTINUOUS: String(blocked || refresh || go || python),
       UPKEEP_BATCH_MODE: batch ? (all ? 'all' : 'per-manifest') : 'individual',
       ...(refresh ? {UPKEEP_QUEUE:'apply', UPKEEP_REFRESH_BRANCH:'mp/upkeep/test-dep-1.x',
         UPKEEP_REFRESH_HEAD:sha, UPKEEP_REFRESH_PR:'7', UPKEEP_REFRESH_PATHS:'["package.json","package-lock.json"]'} : {}), RENOVATE_CONFIG_FILE: '/tmp/config.js',
@@ -335,6 +346,12 @@ server.listen(8899, '127.0.0.1', async () => {
     const [pr] = pulls;
     assert.equal(pr.base, 'main');
     assert.match(pr.head, /^example:mp\/upkeep\//);
+    if (python) {
+      const ref=pr.head.split(':')[1];
+      assert.equal(git('show',ref+':quant/requirements.in'),'AnyIO == 4.17.0  # keep');
+      assert.equal(git('show',ref+':quant/requirements.txt'),'anyio==4.17.0 \\\n    --hash=sha256:'+'b'.repeat(64));
+      return;
+    }
     if (go) {
       assert.match(pr.title, /^chore\(deps\): .*1\.27\.5/);
       assert.match(git('show', pr.head.split(':')[1] + ':go.mod'), /^go 1\.27\.5$/m);
