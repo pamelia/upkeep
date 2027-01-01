@@ -13,7 +13,6 @@ RUN mkdir -p /closure/nix/store && \
     readlink -f "$(command -v nix)" > /closure/nix/path
 FROM ${UPKEEP_IMAGE}
 USER root
-COPY --chmod=755 renovate/hashes.js /usr/local/bin/hashin
 COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=helm /usr/bin/helm /usr/local/bin/helm
 COPY --from=nix /closure/ /
@@ -26,5 +25,5 @@ RUN set -eu; apt-get update -o APT::Update::Error-Mode=any; \
     chmod +x /usr/local/bin/nix
 ENV PATH="/opt/js/node_modules/.bin:/opt/python/bin:${PATH}"
 USER 12021:12021
-RUN HOME=/tmp; export HOME; set -e; uv --version; poetry --version; node --check /usr/local/bin/hashin; \
+RUN HOME=/tmp; export HOME; set -e; uv --version; poetry --version; \
     helm version --short; nix --version; pnpm --version; yarn --version

@@ -13,5 +13,5 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     -v "$work/source:/source:ro" -w /source \
     -v "$root/renovate:/opt/upkeep:ro" -e RENOVATE_CONFIG_FILE=/opt/upkeep/config.js \
     -e LOG_LEVEL=info -e LOG_FORMAT=json \
-    ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69 |
+    ghcr.io/renovatebot/renovate:45.61.0@sha256:0f16f4775c300d3edb661f6c93842921ff0a19bf1400bef28aad93bc4b7957aa |
     go run . "$revision"
