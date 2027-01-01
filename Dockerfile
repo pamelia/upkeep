@@ -21,13 +21,14 @@ const patched = source.replace(/  #extract \(dest, tarball\) \{[\s\S]*?^  \}/m, 
 if (patched === source) throw new Error('unexpected pacote source');
 fs.writeFileSync(path, patched);
 JS
-FROM ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69
+FROM ghcr.io/renovatebot/renovate:45.61.0@sha256:0f16f4775c300d3edb661f6c93842921ff0a19bf1400bef28aad93bc4b7957aa
 USER root
-# Remove when the pinned Renovate image includes the Noble shadow fix.
-RUN apt-get update -o APT::Update::Error-Mode=any && \
-    apt-get install -y --no-install-recommends --only-upgrade login passwd && \
-    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge '1:4.13+dfsg1-4ubuntu3.4' && \
-    rm -rf /var/lib/apt/lists/*
+# Drop this override when Renovate ships js-yaml >= 4.3.3. Keep the
+# existing pnpm links and argparse dependency, replacing only the package.
+ADD --checksum=sha256:a8204ded396592e771777d42bf8772892b99cb5c785bff889e7a430cf761fb3c https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.3.tgz /tmp/js-yaml.tgz
+RUN set -eu; cd /usr/local/renovate/node_modules/.pnpm/js-yaml@4.3.2/node_modules; \
+    rm -r js-yaml && mkdir js-yaml && tar --no-same-owner -xzf /tmp/js-yaml.tgz -C js-yaml --strip-components=1 && \
+    rm /tmp/js-yaml.tgz && node -e "require('node:assert/strict').equal(require('./js-yaml').load('ok: true').ok, true)"
 # jq runs alongside Renovate in reporting pipelines. Use the bundled binary
 # directly so only Renovate initializes Containerbase's shared cache.
 RUN set -eu; set -- /opt/containerbase/tools/jq/*/bin/jq; \
@@ -35,10 +36,10 @@ RUN set -eu; set -- /opt/containerbase/tools/jq/*/bin/jq; \
 # The pinned image also bundles tar 7 for Yarn and node-gyp. Use Renovate's
 # patched copy for both consumers. Recheck this override on base image bumps.
 RUN set -eu; cd /usr/local/renovate/node_modules/.pnpm; \
-    test -d tar@8.1.3/node_modules/tar; \
+    test -d tar@8.2.2/node_modules/tar; \
     for link in */node_modules/tar; do \
       if [ "$(readlink "$link" || true)" = ../../tar@7.5.24/node_modules/tar ]; then \
-        ln -sfn ../../tar@8.1.3/node_modules/tar "$link"; \
+        ln -sfn ../../tar@8.2.2/node_modules/tar "$link"; \
         node -e 'const t = require(process.argv[1]); if (!t.x || !t.c) process.exit(1)' "./$link"; \
       fi; \
     done; \
@@ -46,7 +47,7 @@ RUN set -eu; cd /usr/local/renovate/node_modules/.pnpm; \
 # The base provides Node.js without npm. With binarySource=global, Renovate
 # needs the CLI to refresh package-lock.json as well as package.json.
 COPY --from=npm /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
-RUN ln -s /usr/local/renovate/node_modules/.pnpm/tar@8.1.3/node_modules/tar /usr/local/lib/node_modules/npm/node_modules/tar && \
+RUN ln -s /usr/local/renovate/node_modules/.pnpm/tar@8.2.2/node_modules/tar /usr/local/lib/node_modules/npm/node_modules/tar && \
     ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     npm --version
 # Renovate runs go mod tidy for Go proposals with binarySource=global.
@@ -125,6 +126,8 @@ JS
 WORKDIR /usr/src/app
 USER 12021:12021
 COPY renovate/*.js /opt/upkeep/
+# pip_requirements invokes hashin on PATH for each updated hashed pin.
+COPY --chmod=755 renovate/hashes.js /usr/local/bin/hashin
 COPY upkeep /usr/local/bin/upkeep
 ENTRYPOINT ["/usr/local/bin/upkeep"]
 CMD []

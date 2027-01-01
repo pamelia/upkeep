@@ -77,7 +77,10 @@ operation. After lookup the planner examines npm lockfile peer constraints
 and groups eligible direct consumers with their dependency. It also checks
 up to three Python 3 minor candidates for slim-bookworm images with adjacent,
 fully hashed wheel-only requirements on Linux x86-64. Other packaging formats
-still rely on CI. Before pushing, artifact errors stop the branch.
+still rely on CI. For exact pins in hashed requirements files the base
+worker provides a Node-based `hashin` command. It refreshes SHA-256 hashes
+from the matching PyPI release without installing the package. Unsupported
+pins and artifact errors stop the branch before a push.
 When an artifact fails within two hours of release on a new branch,
 continuous workers retry it on the next scan and continue with other branches.
 Standalone npm lockfiles with a packages map receive an offline strict

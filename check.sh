@@ -21,6 +21,11 @@ if helm template demo charts/upkeep --set image=example:latest --set 'sources={a
   exit 1
 fi
 
+# Exercise the exact command Renovate uses, with an offline PyPI response.
+docker run --rm --read-only --network none --tmpfs /tmp:rw,size=16m --cap-drop ALL \
+  --security-opt no-new-privileges -v "$PWD/test/hashin.cjs:/hashin.cjs:ro" \
+  --entrypoint node upkeep:check /hashin.cjs
+
 # No App required. Exercise the same mounted config and token path as a job.
 mkdir -m 755 "$tmp/auth"
 printf 'dummy' > "$tmp/auth/token"
