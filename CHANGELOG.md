@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.1](https://github.com/pamelia/upkeep/compare/v1.13.0...v1.13.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **automation:** refresh hashed Python pins in the base worker ([3cd67fd](https://github.com/pamelia/upkeep/commit/3cd67fdcd92ce078009fa82fbd543962e77b3a5c))
+* **automation:** sync direct Python pins with hashed requirements ([6aaa9c8](https://github.com/pamelia/upkeep/commit/6aaa9c833ae0f0f7eff1b9a7ffec3e7507415c12))
+
 ## [1.13.0](https://github.com/pamelia/upkeep/compare/v1.12.0...v1.13.0) (2026-12-20)
 
 
